@@ -223,7 +223,7 @@ fun AppContextPopup(
     val tier2Progress = remember(contextState) { Animatable(0f) } // Labeled actions card
     val tier1Progress = remember(contextState) { Animatable(0f) } // Top icon pill
     val expressiveSpring = remember {
-        spring<Float>(dampingRatio = 0.78f, stiffness = 560f)
+        spring<Float>(dampingRatio = 0.82f, stiffness = 820f)
     }
 
     LaunchedEffect(contextState) {
@@ -244,7 +244,7 @@ fun AppContextPopup(
         if (isDismissing) return
         isDismissing = true
         scope.launch {
-            val exitSpec = tween<Float>(durationMillis = 115)
+            val exitSpec = tween<Float>(durationMillis = 80)
             launch { tier1Progress.animateTo(0f, animationSpec = exitSpec) }
             launch { tier2Progress.animateTo(0f, animationSpec = exitSpec) }
             tier3Progress.animateTo(0f, animationSpec = exitSpec)

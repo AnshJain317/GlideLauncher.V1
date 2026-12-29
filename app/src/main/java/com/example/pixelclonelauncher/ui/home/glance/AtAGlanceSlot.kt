@@ -307,7 +307,7 @@ fun AtAGlanceSlot(
             val cardSettleSpring = remember {
                 spring<Float>(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    stiffness = 720f
                 )
             }
 

@@ -410,14 +410,14 @@ fun WidgetActionPopup(
     LaunchedEffect(Unit) {
         reveal.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 560f)
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 820f)
         )
     }
     fun dismissSmoothly(after: (() -> Unit)? = null) {
         if (isDismissing) return
         isDismissing = true
         scope.launch {
-            reveal.animateTo(0f, animationSpec = tween(durationMillis = 115))
+            reveal.animateTo(0f, animationSpec = tween(durationMillis = 80))
             if (after != null) after() else onDismiss()
         }
     }

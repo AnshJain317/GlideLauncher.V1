@@ -136,7 +136,7 @@ fun FolderPopup(
     LaunchedEffect(folderItem.id) {
         animProgress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 560f)
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 820f)
         )
     }
 
@@ -149,7 +149,7 @@ fun FolderPopup(
         scope.launch {
             animProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 120)
+                animationSpec = tween(durationMillis = 80)
             )
             onDismiss()
         }
