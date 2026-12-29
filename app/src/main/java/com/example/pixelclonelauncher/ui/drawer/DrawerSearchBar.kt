@@ -2,7 +2,6 @@ package com.example.pixelclonelauncher.ui.drawer
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -39,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
 
 /**
- * Elevated Android 17 Pixel-style search pill inside the App Drawer adapting seamlessly between
- * Light and Dark frosted glass themes with smooth color transitions.
+ * Clean Android 17 non-Google search pill inside the App Drawer:
+ * leading Material Search icon, "Search apps & more" placeholder, dynamic IME Go/Search action,
+ * optional trailing Voice Search mic icon when blank (hidden cleanly when unavailable), and
+ * crisp Close clear button when non-blank.
  */
 @Composable
 fun DrawerSearchBar(
@@ -49,14 +50,16 @@ fun DrawerSearchBar(
     onClearClick: () -> Unit,
     onSearchSubmit: () -> Unit,
     onVoiceClick: () -> Unit,
-    onLensClick: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    hasQuickLaunchMatch: Boolean = false,
+    showVoiceButton: Boolean = true,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     lowOpacityContrast: Boolean = false
 ) {
     val pillShape = RoundedCornerShape(50)
     val useDarkStyling = isDarkTheme || lowOpacityContrast
+    val hasTrailingButton = query.isNotEmpty() || showVoiceButton
 
     val bgColor by animateColorAsState(
         targetValue = if (useDarkStyling) {
@@ -111,13 +114,14 @@ fun DrawerSearchBar(
                 color = borderColor,
                 shape = pillShape
             )
-            .padding(start = 16.dp, end = 4.dp),
+            .padding(start = 16.dp, end = if (hasTrailingButton) 4.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_google_g),
+        Icon(
+            painter = painterResource(R.drawable.ic_search),
             contentDescription = null,
-            modifier = Modifier.size(22.dp)
+            tint = iconTint,
+            modifier = Modifier.size(21.dp)
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -141,8 +145,13 @@ fun DrawerSearchBar(
                     color = contentColor
                 ),
                 cursorBrush = SolidColor(contentColor),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (hasQuickLaunchMatch) ImeAction.Go else ImeAction.Search
+                ),
+                keyboardActions = KeyboardActions(
+                    onGo = { onSearchSubmit() },
+                    onSearch = { onSearchSubmit() }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
@@ -163,7 +172,7 @@ fun DrawerSearchBar(
                     modifier = Modifier.size(20.dp)
                 )
             }
-        } else {
+        } else if (showVoiceButton) {
             IconButton(
                 onClick = onVoiceClick,
                 modifier = Modifier
@@ -173,19 +182,6 @@ fun DrawerSearchBar(
                 Icon(
                     painter = painterResource(R.drawable.ic_mic),
                     contentDescription = stringResource(R.string.voice_search_cd),
-                    tint = iconTint,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            IconButton(
-                onClick = onLensClick,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_lens),
-                    contentDescription = stringResource(R.string.lens_search_cd),
                     tint = iconTint,
                     modifier = Modifier.size(21.dp)
                 )

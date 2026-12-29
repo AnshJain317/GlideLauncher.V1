@@ -455,6 +455,7 @@ class LauncherBackupManager(
         put("showSuggestedApps", s.showSuggestedApps)
         put("drawerGridColumns", s.drawerGridColumns)
         put("hideAppLabels", s.hideAppLabels)
+        put("searchContactsInDrawer", s.searchContactsInDrawer)
         // Dock
         put("showDock", s.showDock)
         put("dockIconCount", s.dockIconCount)
@@ -543,6 +544,7 @@ class LauncherBackupManager(
             showSuggestedApps = obj.optBoolean("showSuggestedApps", d.showSuggestedApps),
             drawerGridColumns = obj.optInt("drawerGridColumns", d.drawerGridColumns).coerceIn(4, 5),
             hideAppLabels = obj.optBoolean("hideAppLabels", d.hideAppLabels),
+            searchContactsInDrawer = obj.optBoolean("searchContactsInDrawer", d.searchContactsInDrawer),
             showDock = obj.optBoolean("showDock", d.showDock),
             dockIconCount = obj.optInt("dockIconCount", d.dockIconCount).coerceIn(4, 6),
             showDockBackground = obj.optBoolean("showDockBackground", d.showDockBackground),

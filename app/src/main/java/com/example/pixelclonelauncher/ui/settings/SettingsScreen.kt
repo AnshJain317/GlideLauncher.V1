@@ -1,8 +1,13 @@
 package com.example.pixelclonelauncher.ui.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.Surface
@@ -98,6 +103,7 @@ import kotlin.math.roundToInt
         onSetShowSuggestedApps: (Boolean) -> Unit,
         onSetDrawerGridColumns: (Int) -> Unit,
         onSetHideDrawerLabels: (Boolean) -> Unit,
+        onSetSearchContactsInDrawer: (Boolean) -> Unit = {},
         onSetShowDock: (Boolean) -> Unit,
         onSetDockIconCount: (Int) -> Unit,
         onSetShowDockBackground: (Boolean) -> Unit,
@@ -159,6 +165,30 @@ import kotlin.math.roundToInt
 
     BackHandler(enabled = true, onBack = handleBack)
 
+    val context = LocalContext.current
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onSetSearchContactsInDrawer(true)
+        }
+    }
+    val handleToggleSearchContacts: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            onSetSearchContactsInDrawer(false)
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onSetSearchContactsInDrawer(true)
+            } else {
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
+        }
+    }
+
     val actions = remember(
         onSetEnableBlur,
         onSetDrawerBlurRadiusPx,
@@ -167,6 +197,7 @@ import kotlin.math.roundToInt
         onSetShowSuggestedApps,
         onSetDrawerGridColumns,
         onSetHideDrawerLabels,
+        onSetSearchContactsInDrawer,
         onSetShowDock,
         onSetDockIconCount,
         onSetShowDockBackground,
@@ -204,6 +235,7 @@ import kotlin.math.roundToInt
             onSetShowSuggestedApps = onSetShowSuggestedApps,
             onSetDrawerGridColumns = onSetDrawerGridColumns,
             onSetHideDrawerLabels = onSetHideDrawerLabels,
+            onSetSearchContactsInDrawer = handleToggleSearchContacts,
             onSetShowDock = onSetShowDock,
             onSetDockIconCount = onSetDockIconCount,
             onSetShowDockBackground = onSetShowDockBackground,
@@ -756,6 +788,8 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.DRAWER_COLUMNS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.HIDE_DRAWER_LABELS, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SEARCH_CONTACTS_IN_DRAWER, settings, isSystemBlurSupported, actions)
                     }
                 }
                 item { SettingsSectionHeader("Upcoming") }
@@ -899,6 +933,13 @@ private fun RenderSettingEntry(
             subtitle = "Show clean icon-only tiles in the App Drawer",
             checked = settings.hideAppLabels,
             onCheckedChange = actions.onSetHideDrawerLabels
+        )
+
+        SettingId.SEARCH_CONTACTS_IN_DRAWER -> SettingsSwitchRow(
+            title = "Search contacts in drawer",
+            subtitle = "Show matching contacts with Call & Message actions",
+            checked = settings.searchContactsInDrawer,
+            onCheckedChange = actions.onSetSearchContactsInDrawer
         )
 
         SettingId.SHOW_DOCK -> SettingsSwitchRow(
@@ -1137,6 +1178,7 @@ private data class SettingsActions(
     val onSetShowSuggestedApps: (Boolean) -> Unit,
     val onSetDrawerGridColumns: (Int) -> Unit,
     val onSetHideDrawerLabels: (Boolean) -> Unit,
+    val onSetSearchContactsInDrawer: (Boolean) -> Unit,
     val onSetShowDock: (Boolean) -> Unit,
     val onSetDockIconCount: (Int) -> Unit,
     val onSetShowDockBackground: (Boolean) -> Unit,
@@ -1182,6 +1224,7 @@ private enum class SettingId {
     SHOW_SUGGESTED_APPS,
     DRAWER_COLUMNS,
     HIDE_DRAWER_LABELS,
+    SEARCH_CONTACTS_IN_DRAWER,
     SHOW_DOCK,
     DOCK_ICON_COUNT,
     SWIPEABLE_DOCK_PAGES,
@@ -1275,6 +1318,13 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "Hide app labels in drawer",
         "Icon-only tiles in App Drawer",
         "hide label text name icon only"
+    ),
+    SearchableSettingEntry(
+        SettingId.SEARCH_CONTACTS_IN_DRAWER,
+        SettingsCategory.APP_DRAWER,
+        "Search contacts in drawer",
+        "Show matching contacts with Call & Message actions",
+        "contacts people call message search drawer phone"
     ),
     SearchableSettingEntry(
         SettingId.SHOW_DOCK,

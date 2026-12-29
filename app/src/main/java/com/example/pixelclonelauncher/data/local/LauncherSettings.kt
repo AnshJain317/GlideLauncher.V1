@@ -86,6 +86,7 @@ data class LauncherSettings(
     val showSuggestedApps: Boolean = true,
     val drawerGridColumns: Int = 4,
     val hideAppLabels: Boolean = false,
+    val searchContactsInDrawer: Boolean = false,
     // Dock
     val showDock: Boolean = true,
     val dockIconCount: Int = 5,
