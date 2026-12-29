@@ -47,6 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.search.CalendarSearchResult
+import com.example.pixelclonelauncher.data.search.ContactSearchResult
+import com.example.pixelclonelauncher.data.search.DeepLinkTarget
+import com.example.pixelclonelauncher.data.search.DrawerShortcutResult
+import com.example.pixelclonelauncher.data.search.SettingsSearchResult
+import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.ui.home.LauncherDragController
 
 /**
@@ -76,11 +82,20 @@ fun AppDrawerSheet(
     onClearSearch: () -> Unit,
     onSearchSubmit: () -> Unit,
     onVoiceClick: () -> Unit,
-    onLensClick: () -> Unit,
     getCachedIcon: (AppInfo) -> AppIconSet?,
     loadIcon: suspend (AppInfo) -> AppIconSet?,
     onAppClick: (AppInfo, Rect?) -> Unit,
     modifier: Modifier = Modifier,
+    universalResults: UniversalSearchResults = UniversalSearchResults(),
+    showVoiceButton: Boolean = true,
+    onShortcutClick: (DrawerShortcutResult, Rect?) -> Unit = { _, _ -> },
+    onSettingClick: (SettingsSearchResult) -> Unit = {},
+    onCalendarEventClick: (CalendarSearchResult) -> Unit = {},
+    onContactClick: (ContactSearchResult) -> Unit = {},
+    onContactCallClick: (String) -> Unit = {},
+    onContactMessageClick: (String) -> Unit = {},
+    onDeepLinkClick: (DeepLinkTarget) -> Unit = {},
+    onTopMatchBoundsChanged: (Rect?) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     hapticFeedbackEnabled: Boolean = true
 ) {
@@ -251,8 +266,9 @@ fun AppDrawerSheet(
                             onClearClick = onClearSearch,
                             onSearchSubmit = onSearchSubmit,
                             onVoiceClick = onVoiceClick,
-                            onLensClick = onLensClick,
                             focusRequester = focusRequester,
+                            hasQuickLaunchMatch = searchQuery.isNotBlank() && apps.isNotEmpty(),
+                            showVoiceButton = showVoiceButton,
                             isDarkTheme = isDarkTheme,
                             lowOpacityContrast = lowOpacityContrast
                         )
@@ -277,6 +293,15 @@ fun AppDrawerSheet(
                     getCachedIcon = getCachedIcon,
                     loadIcon = loadIcon,
                     onAppClick = onAppClick,
+                    universalResults = universalResults,
+                    onShortcutClick = onShortcutClick,
+                    onSettingClick = onSettingClick,
+                    onCalendarEventClick = onCalendarEventClick,
+                    onContactClick = onContactClick,
+                    onContactCallClick = onContactCallClick,
+                    onContactMessageClick = onContactMessageClick,
+                    onDeepLinkClick = onDeepLinkClick,
+                    onTopMatchBoundsChanged = onTopMatchBoundsChanged,
                     isDarkTheme = isDarkTheme,
                     hapticFeedbackEnabled = hapticFeedbackEnabled,
                     modifier = Modifier.weight(1f)

@@ -13,6 +13,8 @@ import com.example.pixelclonelauncher.data.glance.TorchMonitor
 import com.example.pixelclonelauncher.data.glance.WeatherRepository
 import com.example.pixelclonelauncher.data.local.LauncherDatabase
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.search.ShortcutSearchCache
+import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,5 +94,14 @@ class AppContainer(context: Context) {
             workspaceItemDao = workspaceItemDao,
             widgetHostManager = widgetHostManager
         )
+    }
+
+    // Drawer Fuzzy & Universal On-Device Search
+    val shortcutSearchCache by lazy {
+        ShortcutSearchCache(appContext)
+    }
+
+    val universalSearchProvider by lazy {
+        UniversalSearchProvider(appContext, shortcutSearchCache)
     }
 }

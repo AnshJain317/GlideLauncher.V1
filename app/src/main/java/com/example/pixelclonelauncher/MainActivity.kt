@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -125,6 +127,7 @@ import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
 import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
+import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.service.LauncherAccessibilityService
 import com.example.pixelclonelauncher.ui.LauncherViewModel
@@ -498,6 +501,7 @@ private fun LauncherRoot(
     onRequestReconfigureWidget: (appWidgetId: Int) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val universalSearchResults by viewModel.universalSearchResults.collectAsStateWithLifecycle()
     val homeRevealEvent by viewModel.homeRevealEvent.collectAsStateWithLifecycle()
     val badgesByPackage by NotificationBadgeStore.badgesByPackage.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -527,6 +531,24 @@ private fun LauncherRoot(
     var showDefaultHomePrompt by remember { mutableStateOf(false) }
     var hasEvaluatedDefaultHomePrompt by remember { mutableStateOf(false) }
     var roleRequestLaunchedAtMs by remember { mutableLongStateOf(0L) }
+    var topQuickLaunchBounds by remember { mutableStateOf<Rect?>(null) }
+
+    val speechAvailable = remember(context) {
+        UniversalSearchProvider.isSpeechRecognitionAvailable(context)
+    }
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                viewModel.updateSearchQuery(spoken)
+            }
+        }
+    }
 
     val defaultHomeRoleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -653,6 +675,12 @@ private fun LauncherRoot(
     }
     val isDrawerOpenOrOpening by remember {
         derivedStateOf { drawerProgress.value > 0.02f || drawerProgress.targetValue > 0.5f }
+    }
+
+    LaunchedEffect(isDrawerVisible) {
+        if (isDrawerVisible) {
+            viewModel.refreshDrawerShortcuts(force = false)
+        }
     }
 
     val blurActive = uiState.settings.enableBackgroundBlur && isSystemBlurSupported
@@ -1479,13 +1507,101 @@ private fun LauncherRoot(
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onClearSearch = viewModel::clearSearchQuery,
                     onSearchSubmit = {
+                        keyboardController?.hide()
                         val firstMatch = uiState.filteredApps.firstOrNull()
-                        if (firstMatch != null && viewModel.launchApp(firstMatch, null, rootView)) {
+                        if (firstMatch != null) {
+                            if (viewModel.launchApp(firstMatch, topQuickLaunchBounds, rootView)) {
+                                closeDrawer(clearQuery = true)
+                            }
+                        } else {
+                            val trimmed = uiState.searchQuery.trim()
+                            val topShortcut = universalSearchResults.shortcuts.firstOrNull()
+                            val topSetting = universalSearchResults.settings.firstOrNull()
+                            val topEvent = universalSearchResults.calendarEvents.firstOrNull()
+                            val topContact = universalSearchResults.contacts.firstOrNull()
+                            when {
+                                topShortcut != null -> {
+                                    if (viewModel.shortcutSearchCache.launchShortcut(context, topShortcut, null, rootView)) {
+                                        closeDrawer(clearQuery = true)
+                                    }
+                                }
+                                topSetting != null -> {
+                                    if (UniversalSearchProvider.launchSetting(context, topSetting)) {
+                                        closeDrawer(clearQuery = true)
+                                    }
+                                }
+                                topEvent != null -> {
+                                    UniversalSearchProvider.launchCalendarEvent(context, topEvent)
+                                    closeDrawer(clearQuery = true)
+                                }
+                                topContact != null -> {
+                                    if (UniversalSearchProvider.openContact(context, topContact)) {
+                                        closeDrawer(clearQuery = true)
+                                    }
+                                }
+                                trimmed.isNotEmpty() -> {
+                                    if (UniversalSearchProvider.launchWebSearch(context, trimmed)) {
+                                        closeDrawer(clearQuery = true)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onVoiceClick = {
+                        if (speechAvailable) {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search apps & more")
+                            }
+                            runCatching {
+                                voiceSearchLauncher.launch(intent)
+                            }.onFailure {
+                                SearchIntents.openVoiceSearch(context)
+                            }
+                        }
+                    },
+                    universalResults = universalSearchResults,
+                    showVoiceButton = speechAvailable,
+                    onShortcutClick = { shortcut, bounds ->
+                        if (viewModel.shortcutSearchCache.launchShortcut(context, shortcut, bounds, rootView)) {
                             closeDrawer(clearQuery = true)
                         }
                     },
-                    onVoiceClick = { SearchIntents.openVoiceSearch(context) },
-                    onLensClick = { SearchIntents.openVisualSearch(context) },
+                    onSettingClick = { setting ->
+                        if (UniversalSearchProvider.launchSetting(context, setting)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onCalendarEventClick = { event ->
+                        UniversalSearchProvider.launchCalendarEvent(context, event)
+                        closeDrawer(clearQuery = true)
+                    },
+                    onContactClick = { contact ->
+                        if (UniversalSearchProvider.openContact(context, contact)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onContactCallClick = { number ->
+                        if (UniversalSearchProvider.dialContact(context, number)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onContactMessageClick = { number ->
+                        if (UniversalSearchProvider.messageContact(context, number)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onDeepLinkClick = { target ->
+                        if (UniversalSearchProvider.launchDeepLink(context, target, uiState.searchQuery)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onTopMatchBoundsChanged = { bounds ->
+                        topQuickLaunchBounds = bounds
+                    },
                     getCachedIcon = viewModel::getCachedIcon,
                     loadIcon = viewModel::loadIcon,
                     onAppClick = { app, bounds ->
@@ -1892,6 +2008,7 @@ private fun LauncherRoot(
                     onSetShowSuggestedApps = viewModel::setShowSuggestedApps,
                     onSetDrawerGridColumns = viewModel::setDrawerGridColumns,
                     onSetHideDrawerLabels = viewModel::setHideAppLabels,
+                    onSetSearchContactsInDrawer = viewModel::setSearchContactsInDrawer,
                     onSetShowDock = viewModel::setShowDock,
                     onSetDockIconCount = viewModel::setDockIconCount,
                     onSetShowDockBackground = viewModel::setShowDockBackground,

@@ -49,6 +49,7 @@ class LauncherPreferencesDataStore(context: Context) {
             showSuggestedApps = prefs[KEY_SHOW_SUGGESTED_APPS] ?: true,
             drawerGridColumns = (prefs[KEY_DRAWER_GRID_COLUMNS] ?: 4).coerceIn(4, 5),
             hideAppLabels = prefs[KEY_HIDE_APP_LABELS] ?: false,
+            searchContactsInDrawer = prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] ?: false,
             dockIconCount = (prefs[KEY_DOCK_ICON_COUNT] ?: 5).coerceIn(4, 6),
             showDock = prefs[KEY_SHOW_DOCK] ?: true,
             showDockBackground = prefs[KEY_SHOW_DOCK_BACKGROUND] ?: false,
@@ -164,6 +165,10 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setHideAppLabels(hide: Boolean) {
         dataStore.edit { it[KEY_HIDE_APP_LABELS] = hide }
+    }
+
+    suspend fun setSearchContactsInDrawer(enabled: Boolean) {
+        dataStore.edit { it[KEY_SEARCH_CONTACTS_IN_DRAWER] = enabled }
     }
 
     suspend fun setDockIconCount(count: Int) {
@@ -544,6 +549,7 @@ class LauncherPreferencesDataStore(context: Context) {
             prefs[KEY_SHOW_SUGGESTED_APPS] = settings.showSuggestedApps
             prefs[KEY_DRAWER_GRID_COLUMNS] = settings.drawerGridColumns.coerceIn(4, 5)
             prefs[KEY_HIDE_APP_LABELS] = settings.hideAppLabels
+            prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] = settings.searchContactsInDrawer
             prefs[KEY_SHOW_DOCK] = settings.showDock
             prefs[KEY_DOCK_ICON_COUNT] = settings.dockIconCount.coerceIn(4, 6)
             prefs[KEY_SHOW_DOCK_BACKGROUND] = settings.showDockBackground
@@ -675,6 +681,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_SHOW_SUGGESTED_APPS = booleanPreferencesKey("show_suggested_apps")
         private val KEY_DRAWER_GRID_COLUMNS = intPreferencesKey("drawer_grid_columns")
         private val KEY_HIDE_APP_LABELS = booleanPreferencesKey("hide_app_labels")
+        private val KEY_SEARCH_CONTACTS_IN_DRAWER = booleanPreferencesKey("search_contacts_in_drawer")
         private val KEY_DOCK_ICON_COUNT = intPreferencesKey("dock_icon_count")
         private val KEY_SHOW_DOCK = booleanPreferencesKey("show_dock")
         private val KEY_SHOW_DOCK_BACKGROUND = booleanPreferencesKey("show_dock_background")

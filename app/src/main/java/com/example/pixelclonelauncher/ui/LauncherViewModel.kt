@@ -35,7 +35,13 @@ import com.example.pixelclonelauncher.data.local.SwipeDownGesture
 import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
 import com.example.pixelclonelauncher.data.local.WorkspaceItemDao
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import com.example.pixelclonelauncher.data.search.DrawerSearchEngine
+import com.example.pixelclonelauncher.data.search.ShortcutSearchCache
+import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
+import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,7 +49,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -85,7 +93,9 @@ class LauncherViewModel(
     val batteryMonitor: BatteryMonitor,
     val hydrationManager: HydrationManager,
     val widgetHostManager: WidgetHostManager,
-    val backupManager: LauncherBackupManager
+    val backupManager: LauncherBackupManager,
+    val shortcutSearchCache: ShortcutSearchCache,
+    private val universalSearchProvider: UniversalSearchProvider
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -126,32 +136,75 @@ class LauncherViewModel(
         appRepository.prewarmIcons(suggestedApps)
     }
 
-    val uiState: StateFlow<LauncherUiState> = combine(
+    private val filteredAppsFlow = combine(
+        appRepository.apps,
+        searchQuery,
+        preferencesDataStore.launchStats
+    ) { allApps, query, launchStats ->
+        DrawerSearchEngine.rankApps(
+            allApps = allApps,
+            rawQuery = query,
+            launchStats = launchStats
+        )
+    }.flowOn(Dispatchers.Default)
+
+    private val searchContactsEnabledFlow = preferencesDataStore.settings
+        .map { it.searchContactsInDrawer }
+        .distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val universalSearchResults: StateFlow<UniversalSearchResults> = combine(
+        searchQuery,
+        appRepository.apps,
+        searchContactsEnabledFlow
+    ) { query, allApps, contactsEnabled ->
+        Triple(query, allApps, contactsEnabled)
+    }
+        .mapLatest { (query, allApps, contactsEnabled) ->
+            universalSearchProvider.search(
+                rawQuery = query,
+                allApps = allApps,
+                searchContactsEnabled = contactsEnabled
+            )
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = UniversalSearchResults()
+        )
+
+    private val baseDrawerAndAppsFlow = combine(
         appRepository.apps,
         appRepository.isLoading,
         dockAppsFlow,
         suggestedAppsFlow,
+        filteredAppsFlow
+    ) { allApps, isLoading, dockApps, suggestedApps, filteredApps ->
+        arrayOf<Any?>(allApps, isLoading, dockApps, suggestedApps, filteredApps)
+    }
+
+    val uiState: StateFlow<LauncherUiState> = combine(
+        baseDrawerAndAppsFlow,
         preferencesDataStore.settings,
         searchQuery,
         workspaceItemDao.getAllItems()
-    ) { values ->
+    ) { base, settings, query, rawWorkspaceItems ->
         @Suppress("UNCHECKED_CAST")
-        val allApps = values[0] as List<AppInfo>
-        val isLoading = values[1] as Boolean
+        val allApps = base[0] as List<AppInfo>
+        val isLoading = base[1] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val dockApps = values[2] as List<AppInfo>
+        val dockApps = base[2] as List<AppInfo>
         @Suppress("UNCHECKED_CAST")
-        val suggestedApps = values[3] as List<AppInfo>
-        val settings = values[4] as LauncherSettings
-        val query = values[5] as String
+        val suggestedApps = base[3] as List<AppInfo>
         @Suppress("UNCHECKED_CAST")
-        val rawWorkspaceItems = values[6] as List<WorkspaceItemEntity>
+        val filteredApps = base[4] as List<AppInfo>
 
         LauncherUiState(
             isLoading = isLoading,
             settingsLoaded = true,
             allApps = allApps,
-            filteredApps = filterApps(allApps, query),
+            filteredApps = filteredApps,
             dockApps = dockApps,
             suggestedApps = suggestedApps,
             searchQuery = query,
@@ -824,6 +877,14 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setHideAppLabels(hide) }
     }
 
+    fun setSearchContactsInDrawer(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setSearchContactsInDrawer(enabled) }
+    }
+
+    fun refreshDrawerShortcuts(force: Boolean = false) {
+        viewModelScope.launch { shortcutSearchCache.refreshIfStale(force = force) }
+    }
+
     fun setDockIconCount(count: Int) {
         viewModelScope.launch { preferencesDataStore.setDockIconCount(count) }
     }
@@ -1306,27 +1367,6 @@ class LauncherViewModel(
         }
     }
 
-    private fun filterApps(allApps: List<AppInfo>, rawQuery: String): List<AppInfo> {
-        val query = rawQuery.trim()
-        if (query.isEmpty()) return allApps
-
-        val lowerQuery = query.lowercase()
-        val prefixMatches = mutableListOf<AppInfo>()
-        val substringMatches = mutableListOf<AppInfo>()
-        val packageMatches = mutableListOf<AppInfo>()
-
-        for (app in allApps) {
-            val lowerLabel = app.label.lowercase()
-            when {
-                lowerLabel.startsWith(lowerQuery) -> prefixMatches.add(app)
-                lowerLabel.contains(lowerQuery) -> substringMatches.add(app)
-                app.packageName.lowercase().contains(lowerQuery) -> packageMatches.add(app)
-            }
-        }
-
-        return prefixMatches + substringMatches + packageMatches
-    }
-
     private fun computeSuggestedApps(
         allApps: List<AppInfo>,
         launchStats: Map<String, AppLaunchStat>,
@@ -1394,7 +1434,9 @@ class LauncherViewModel(
                         batteryMonitor = appContainer.batteryMonitor,
                         hydrationManager = appContainer.hydrationManager,
                         widgetHostManager = appContainer.widgetHostManager,
-                        backupManager = appContainer.backupManager
+                        backupManager = appContainer.backupManager,
+                        shortcutSearchCache = appContainer.shortcutSearchCache,
+                        universalSearchProvider = appContainer.universalSearchProvider
                     ) as T
                 }
             }
