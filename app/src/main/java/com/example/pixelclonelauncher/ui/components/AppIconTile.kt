@@ -110,7 +110,7 @@ fun AppIconTile(
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enableClick) 0.94f else 1f,
-        animationSpec = spring(stiffness = 700f, dampingRatio = 0.72f),
+        animationSpec = spring(stiffness = 1000f, dampingRatio = 0.78f),
         label = "appIconPressScale"
     )
 

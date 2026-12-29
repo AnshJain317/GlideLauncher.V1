@@ -95,10 +95,24 @@ fun DockBar(
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     hapticFeedbackEnabled: Boolean = true,
     onPinnedShortcutClick: ((pkg: String, shortcutId: String, userHandle: android.os.UserHandle, bounds: Rect?) -> Unit)? = null,
+    drawerProgressProvider: () -> Float = { 0f },
     iconSize: Dp = if (slotCount <= 4) (56 * iconSizeScale).dp else if (slotCount == 5) (52 * iconSizeScale).dp else (48 * iconSizeScale).dp
 ) {
     val safePageCount = dockPageCount.coerceIn(2, 3)
     val badgeConfig = LocalNotificationBadgeConfig.current
+    val glideDensity = LocalDensity.current
+    val glideOffsetPx = with(glideDensity) { 24.dp.toPx() }
+    val dockDrawerGlideModifier = Modifier.graphicsLayer {
+        val p = drawerProgressProvider().coerceIn(0f, 1f)
+        val glideT = (p / 0.55f).coerceIn(0f, 1f)
+        val fadeT = (p / 0.42f).coerceIn(0f, 1f)
+        val scale = 1f - 0.04f * glideT
+        translationY = -glideOffsetPx * glideT
+        alpha = 1f - fadeT
+        scaleX = scale
+        scaleY = scale
+        clip = false
+    }
 
     LaunchedEffect(slotCount, swipeableDockPagesEnabled, safePageCount) {
         dragController.dockSlotCount = slotCount
@@ -173,7 +187,9 @@ fun DockBar(
             allDockItems.filter { it.pageIndex == 0 }
         }
         Box(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .then(dockDrawerGlideModifier),
             contentAlignment = Alignment.Center
         ) {
             DockPageRow(
@@ -212,7 +228,7 @@ fun DockBar(
     val dockPageSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = 720f
         )
     }
 
@@ -331,7 +347,9 @@ fun DockBar(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(dockDrawerGlideModifier),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(

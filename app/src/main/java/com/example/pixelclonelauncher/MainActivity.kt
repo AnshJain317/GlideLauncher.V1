@@ -720,33 +720,43 @@ private fun LauncherRoot(
             }
     }
 
-    val drawerSpring = remember {
-        spring<Float>(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 380f
-        )
-    }
-    val drawerRevealCloseSpring = remember {
+    val drawerOpenSpring = remember {
         spring<Float>(
             dampingRatio = 0.88f,
-            stiffness = 440f
+            stiffness = 650f
         )
     }
+    val drawerCloseSpring = remember {
+        spring<Float>(
+            dampingRatio = 0.90f,
+            stiffness = 760f
+        )
+    }
+
+    fun animationsDisabled(): Boolean = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
 
     fun closeDrawer(
         clearQuery: Boolean = true,
         immediate: Boolean = false,
-        useRevealSpring: Boolean = false
+        useRevealSpring: Boolean = false,
+        initialVelocity: Float = 0f
     ) {
         keyboardController?.hide()
         focusSearchOnOpen = false
         scope.launch {
-            if (immediate) {
+            if (immediate || animationsDisabled()) {
                 drawerProgress.snapTo(0f)
             } else {
                 drawerProgress.animateTo(
-                    0f,
-                    animationSpec = if (useRevealSpring) drawerRevealCloseSpring else drawerSpring
+                    targetValue = 0f,
+                    initialVelocity = initialVelocity,
+                    animationSpec = drawerCloseSpring
                 )
             }
             if (clearQuery) {
@@ -756,12 +766,23 @@ private fun LauncherRoot(
         }
     }
 
-    fun openDrawer(requestSearchFocus: Boolean = false) {
+    fun openDrawer(
+        requestSearchFocus: Boolean = false,
+        initialVelocity: Float = 0f
+    ) {
         showHomeMenu = false
         dragController.dismissOverlays()
         focusSearchOnOpen = requestSearchFocus && uiState.settings.showDrawerSearchBar
         scope.launch {
-            drawerProgress.animateTo(1f, animationSpec = drawerSpring)
+            if (animationsDisabled()) {
+                drawerProgress.snapTo(1f)
+            } else {
+                drawerProgress.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = initialVelocity,
+                    animationSpec = drawerOpenSpring
+                )
+            }
             if (focusSearchOnOpen) {
                 focusSearchOnOpen = false
                 runCatching { searchFocusRequester.requestFocus() }
@@ -998,14 +1019,15 @@ private fun LauncherRoot(
         val handleDragStopped: (Float) -> Unit = { velocityY ->
             val current = drawerProgress.value
             val shouldOpen = when {
-                velocityY < -520f -> true
-                velocityY > 520f -> false
-                else -> current >= 0.30f
+                velocityY < -380f -> true
+                velocityY > 380f -> false
+                else -> current >= 0.25f
             }
+            val normalizedVelocity = (-velocityY / dragTravelPx).coerceIn(-8f, 8f)
             if (shouldOpen) {
-                openDrawer(requestSearchFocus = false)
+                openDrawer(requestSearchFocus = false, initialVelocity = normalizedVelocity)
             } else {
-                closeDrawer(clearQuery = true)
+                closeDrawer(clearQuery = true, initialVelocity = normalizedVelocity)
             }
         }
 
@@ -1223,6 +1245,7 @@ private fun LauncherRoot(
                 dockBackgroundOpacity = uiState.settings.dockBackgroundOpacity,
                 showAtAGlance = uiState.settings.showAtAGlance,
                 useDarkAtAGlanceText = useDarkAtAGlanceText,
+                drawerProgressProvider = { drawerProgress.value },
                 searchPillShortcut = uiState.settings.searchPillShortcut,
                 searchBarProvider = uiState.settings.searchBarProvider,
                 settings = uiState.settings,

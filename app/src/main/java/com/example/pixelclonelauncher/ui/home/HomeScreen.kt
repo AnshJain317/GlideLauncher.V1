@@ -119,7 +119,8 @@ fun HomeScreen(
     onVoiceClick: () -> Unit,
     onLensClick: () -> Unit,
     onShortcutClick: (SearchPillShortcut) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    drawerProgressProvider: () -> Float = { 0f }
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -156,7 +157,7 @@ fun HomeScreen(
     val pageTurnSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = 720f
         )
     }
 
@@ -453,6 +454,7 @@ fun HomeScreen(
                     dockPageCount = settings.dockPageCount,
                     isDarkTheme = isDarkTheme,
                     hapticFeedbackEnabled = hapticFeedbackEnabled,
+                    drawerProgressProvider = drawerProgressProvider,
                     modifier = Modifier.padding(horizontal = horizontalPadding)
                 )
 
