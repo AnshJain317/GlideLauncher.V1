@@ -20,6 +20,7 @@ import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import kotlin.math.abs
+import kotlin.math.hypot
 
 enum class DragSource {
     WORKSPACE,
@@ -109,8 +110,8 @@ data class HitTestResult(
 )
 
 /**
- * Minimal, dead-simple active drag state owned by the single root Box drag layer.
- * Zero Animatables, zero settling state, zero coordinate transforms.
+ * Active drag state owned by the single root Box drag layer.
+ * Metadata stays immutable during drag; live coordinates live in [LauncherDragController].
  */
 @Immutable
 data class ActiveDrag(
@@ -120,11 +121,13 @@ data class ActiveDrag(
     val displayApp: AppInfo? = null,
     val folderChildApps: List<AppInfo> = emptyList(),
     val label: String = "",
-    val pointerRoot: Offset = Offset.Zero
+    val pointerRoot: Offset = Offset.Zero,
+    val sourceBoundsRoot: Rect = Rect.Zero
 ) {
     val itemId: Int? get() = item?.id
     val pointerX: Float get() = pointerRoot.x
     val pointerY: Float get() = pointerRoot.y
+    val appComponentKey: String? get() = (drawerApp ?: displayApp)?.componentKey
 }
 
 private class RegisteredDragEntry(
@@ -159,6 +162,7 @@ class LauncherDragController {
     // Current HorizontalPager page & grid geometry
     var currentWorkspacePage by mutableIntStateOf(0)
     var activeScrollTargetPage by mutableStateOf<Int?>(null)
+    var pendingDropPage by mutableStateOf<Int?>(null)
     var swipeableDockPagesEnabled by mutableStateOf(false)
     var currentDockPage by mutableIntStateOf(0)
     var activeDockScrollTargetPage by mutableStateOf<Int?>(null)
@@ -167,20 +171,56 @@ class LauncherDragController {
     var gridColumns by mutableIntStateOf(4)
     var gridRows by mutableIntStateOf(5)
 
-    // Active drag state — synchronous 1:1 root coordinates, cleared immediately on lift/cancel
+    // Active drag state — metadata stays stable for the entire drag so consumers do NOT
+    // recompose on every touch sample. Live pointer coordinates live in `dragPointerRoot`
+    // and are read strictly inside graphicsLayer/layout/derivedStateOf.
     var activeDrag by mutableStateOf<ActiveDrag?>(null)
+        private set
+    var dragPointerRoot by mutableStateOf(Offset.Zero)
+        private set
+    var dragGrabOffset by mutableStateOf(Offset.Zero)
+        private set
+    var dragLiftOffsetYPx by mutableFloatStateOf(0f)
         private set
     var hoveredTarget by mutableStateOf<DropTarget?>(null)
         private set
 
+    // Post-release settle phase: keeps the floating ghost visible and destination tile hidden
+    // until the ghost springs cleanly into place (or shrinks/fades into × Remove).
+    var isSettling by mutableStateOf(false)
+        private set
+    var settlingItemId by mutableStateOf<Int?>(null)
+        private set
+    var settlingTarget by mutableStateOf<DropTarget?>(null)
+        private set
+    var settlingDrawerAppKey by mutableStateOf<String?>(null)
+        private set
+    var isSettlingRemove by mutableStateOf(false)
+        private set
+
+    /**
+     * Exact visual center of the floating drag ghost in root window coordinates.
+     * Single source of truth shared between ghost rendering and drop-target hit-testing.
+     */
+    val ghostCenterRoot: Offset
+        get() = Offset(
+            x = dragPointerRoot.x + dragGrabOffset.x,
+            y = dragPointerRoot.y + dragGrabOffset.y + dragLiftOffsetYPx
+        )
+
+    /** True only while the user's finger is actively dragging (false during settle fade-out). */
     val isDragging: Boolean
-        get() = activeDrag != null
+        get() = activeDrag != null && !isSettling
+
+    /** True during active drag OR the brief post-release settle animation. */
+    val isDragOrSettling: Boolean
+        get() = activeDrag != null || isSettling
 
     val isDrawerDragActive: Boolean
-        get() = activeDrag?.source == DragSource.DRAWER
+        get() = isDragging && activeDrag?.source == DragSource.DRAWER
 
     val isFolderDragActive: Boolean
-        get() = activeDrag?.source == DragSource.FOLDER
+        get() = isDragging && activeDrag?.source == DragSource.FOLDER
 
     // Lightweight hit-test registry for draggable source items (boundsInRoot)
     private val sourceItems = LinkedHashMap<String, RegisteredDragEntry>()
@@ -191,7 +231,10 @@ class LauncherDragController {
     var drawerGridBoundsRoot: Rect? = null
     private var dockRowBoundsRoot: Rect? = null
     private val dockSlotBoundsByPage = mutableMapOf<Int, MutableMap<Int, Rect>>()
+    private var workspaceViewportBoundsRoot: Rect? = null
     private val pageGridBoundsRoot = mutableMapOf<Int, Rect>()
+    private val settledPageGridBounds = mutableMapOf<Int, Rect>()
+    private var settledGridHorizontalBounds: Pair<Float, Float>? = null
     private val pageOccupants = mutableMapOf<Int, Map<Pair<Int, Int>, Int>>()
     private val pageWidgetIds = mutableMapOf<Int, Set<Int>>()
 
@@ -295,15 +338,26 @@ class LauncherDragController {
         dockSlotBoundsByPage.clear()
     }
 
-    fun registerPageGridBounds(page: Int, bounds: Rect) {
+    fun registerWorkspaceViewportBounds(bounds: Rect) {
+        if (bounds.width > 0f && bounds.height > 0f) {
+            workspaceViewportBoundsRoot = bounds
+        }
+    }
+
+    fun registerPageGridBounds(page: Int, bounds: Rect, isSettled: Boolean = true) {
         pageGridBoundsRoot[page] = bounds
-        if (isDragging && page == currentWorkspacePage) {
+        if (isSettled && bounds.width > 0f && bounds.height > 0f) {
+            settledPageGridBounds[page] = bounds
+            settledGridHorizontalBounds = bounds.left to bounds.right
+        }
+        if (isDragging && page == (activeScrollTargetPage ?: currentWorkspacePage)) {
             refreshHoveredTarget()
         }
     }
 
     fun clearPageGridBounds(page: Int) {
         pageGridBoundsRoot.remove(page)
+        settledPageGridBounds.remove(page)
     }
 
     fun updatePageOccupants(
@@ -320,7 +374,169 @@ class LauncherDragController {
         pageWidgetIds.remove(page)
     }
 
-    fun getPageGridBounds(page: Int): Rect? = pageGridBoundsRoot[page]
+    /**
+     * Resolves settled grid bounds for [page] so:
+     * - Horizontal bounds (left..right) never slide sideways during HorizontalPager transitions.
+     * - Vertical bounds (top..bottom) remain specific to [page], preventing Page 0's At a Glance
+     *   header offset from truncating or shifting Page 1+'s taller grid.
+     */
+    private fun resolveActiveGridBounds(page: Int): Rect? {
+        val pageRect = settledPageGridBounds[page]?.takeIf { it.width > 0f && it.height > 0f }
+            ?: pageGridBoundsRoot[page]?.takeIf { it.width > 0f && it.height > 0f }
+        val horiz = settledGridHorizontalBounds
+            ?: pageRect?.let { it.left to it.right }
+            ?: workspaceViewportBoundsRoot?.let { it.left to it.right }
+            ?: return null
+
+        val vertSource = pageRect
+            ?: workspaceViewportBoundsRoot?.takeIf { it.height > 0f }
+            ?: settledPageGridBounds.values.firstOrNull { it.height > 0f }
+            ?: return null
+
+        return Rect(
+            left = horiz.first,
+            top = vertSource.top,
+            right = horiz.second,
+            bottom = vertSource.bottom
+        )
+    }
+
+    fun getPageGridBounds(page: Int): Rect? = resolveActiveGridBounds(page)
+
+    /**
+     * Returns the exact root-window icon center for a workspace cell `(cellX, cellY)` on [page],
+     * matching `AppIconTile` (`Alignment.TopCenter` + [iconTopPaddingPx]) or `FolderIcon`.
+     */
+    fun getWorkspaceCellIconCenter(
+        page: Int,
+        cellX: Int,
+        cellY: Int,
+        iconSizePx: Float,
+        iconTopPaddingPx: Float
+    ): Offset? {
+        val gridBounds = resolveActiveGridBounds(page) ?: return null
+        val cols = gridColumns.coerceAtLeast(1)
+        val rows = gridRows.coerceAtLeast(1)
+        val cellWidth = gridBounds.width / cols
+        val cellHeight = gridBounds.height / rows
+        val cx = gridBounds.left + (cellX + 0.5f) * cellWidth
+        val cy = (gridBounds.top + cellY * cellHeight + iconTopPaddingPx + iconSizePx / 2f)
+            .coerceIn(gridBounds.top, gridBounds.bottom)
+        return Offset(cx, cy)
+    }
+
+    /**
+     * Returns the exact root-window icon center for a dock slot `(slotIndex, pageIndex)`.
+     */
+    fun getDockSlotCenter(slotIndex: Int, pageIndex: Int = 0): Offset? {
+        val targetDockPage = if (swipeableDockPagesEnabled) {
+            pageIndex.coerceIn(0, (dockPageCount - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val slotMap = dockSlotBoundsByPage[targetDockPage] ?: dockSlotBoundsByPage[0]
+        slotMap?.get(slotIndex)?.takeIf { !it.isEmpty }?.let { return it.center }
+
+        val rowBounds = dockRowBoundsRoot?.takeIf { it.width > 0f && it.height > 0f } ?: return null
+        val slots = dockSlotCount.coerceAtLeast(1)
+        val slotW = rowBounds.width / slots
+        return Offset(
+            x = rowBounds.left + (slotIndex + 0.5f) * slotW,
+            y = rowBounds.center.y
+        )
+    }
+
+    /**
+     * Resolves the exact root-window icon center that a settling ghost should glide into.
+     * Returns `null` when dropping on `Remove` or canceling an unanchored Drawer drag.
+     */
+    fun resolveSettleTargetCenter(
+        drag: ActiveDrag,
+        target: DropTarget?,
+        iconSizePx: Float,
+        folderSizePx: Float,
+        appTopPaddingPx: Float,
+        folderTopPaddingPx: Float
+    ): Offset? {
+        val isFolder = drag.item?.type == ItemType.FOLDER
+        val sizePx = if (isFolder) folderSizePx else iconSizePx
+        val topPadPx = if (isFolder) folderTopPaddingPx else appTopPaddingPx
+
+        return when (target) {
+            DropTarget.Remove -> null
+            is DropTarget.DockSlot -> getDockSlotCenter(target.slotIndex, target.pageIndex)
+            is DropTarget.WorkspaceCell -> getWorkspaceCellIconCenter(
+                page = target.page,
+                cellX = target.cellX,
+                cellY = target.cellY,
+                iconSizePx = sizePx,
+                iconTopPaddingPx = topPadPx
+            )
+            is DropTarget.MergeIntoItem -> getWorkspaceCellIconCenter(
+                page = target.page,
+                cellX = target.cellX,
+                cellY = target.cellY,
+                iconSizePx = sizePx,
+                iconTopPaddingPx = topPadPx
+            )
+            null -> {
+                val srcItem = drag.item
+                when (drag.source) {
+                    DragSource.WORKSPACE -> if (srcItem != null && srcItem.folderId == null) {
+                        getWorkspaceCellIconCenter(
+                            page = srcItem.pageIndex,
+                            cellX = srcItem.cellX,
+                            cellY = srcItem.cellY,
+                            iconSizePx = sizePx,
+                            iconTopPaddingPx = topPadPx
+                        )
+                    } else {
+                        drag.sourceBoundsRoot.takeIf { !it.isEmpty }?.let { b ->
+                            Offset(b.center.x, (b.top + topPadPx + sizePx / 2f).coerceAtMost(b.bottom))
+                        }
+                    }
+                    DragSource.DOCK -> if (srcItem != null && srcItem.folderId == null) {
+                        getDockSlotCenter(srcItem.cellX, srcItem.pageIndex)
+                    } else {
+                        drag.sourceBoundsRoot.takeIf { !it.isEmpty }?.center
+                    }
+                    DragSource.FOLDER, DragSource.DRAWER -> null
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns true when [item] should stay hidden (`alpha = 0f`) while being actively dragged
+     * or while the floating ghost is settling into its tile.
+     */
+    fun isItemHiddenForDragOrSettle(item: WorkspaceItemEntity): Boolean {
+        val current = activeDrag ?: return false
+        if (current.itemId != null) {
+            return current.itemId == item.id
+        }
+        // Newly added item dragged from App Drawer has no Room ID yet; match by destination & app key.
+        if (isSettling && !isSettlingRemove) {
+            val key = settlingDrawerAppKey ?: return false
+            val itemKey = if (!item.packageName.isNullOrBlank() && !item.activityName.isNullOrBlank()) {
+                "${item.packageName}::${item.activityName}"
+            } else {
+                null
+            }
+            if (itemKey != key) return false
+            return when (val target = settlingTarget) {
+                is DropTarget.WorkspaceCell ->
+                    item.pageIndex == target.page &&
+                        item.cellX == target.cellX &&
+                        item.cellY == target.cellY
+                is DropTarget.DockSlot ->
+                    item.pageIndex == target.pageIndex &&
+                        item.cellX == target.slotIndex
+                else -> false
+            }
+        }
+        return false
+    }
 
     /**
      * Computes the snapped `(col, row)` top-left anchor for moving a `[spanX × spanY]` widget
@@ -332,8 +548,7 @@ class LauncherDragController {
         spanX: Int,
         spanY: Int
     ): Pair<Int, Int>? {
-        val gridBounds = pageGridBoundsRoot[page] ?: return null
-        if (gridBounds.width <= 0f || gridBounds.height <= 0f) return null
+        val gridBounds = resolveActiveGridBounds(page) ?: return null
         if (!gridBounds.contains(pointRoot)) return null
 
         val cols = gridColumns.coerceAtLeast(1)
@@ -351,8 +566,17 @@ class LauncherDragController {
         return targetCol to targetRow
     }
 
-    fun beginActiveDrag(info: DraggableItemInfo, pointerRoot: Offset) {
+    fun beginActiveDrag(
+        info: DraggableItemInfo,
+        pointerRoot: Offset,
+        grabOffset: Offset = Offset.Zero,
+        sourceBoundsRoot: Rect = Rect.Zero
+    ) {
+        cancelSettleImmediately()
         longPressContext = null
+        dragPointerRoot = pointerRoot
+        dragGrabOffset = grabOffset
+        dragLiftOffsetYPx = 0f
         activeDrag = ActiveDrag(
             source = info.source,
             item = info.item,
@@ -360,25 +584,81 @@ class LauncherDragController {
             displayApp = info.displayApp,
             folderChildApps = info.folderChildApps,
             label = info.label,
-            pointerRoot = pointerRoot
+            pointerRoot = pointerRoot,
+            sourceBoundsRoot = sourceBoundsRoot
         )
-        hoveredTarget = hitTestDropTarget(pointerRoot)
+        hoveredTarget = hitTestDropTarget(ghostCenterRoot)
     }
 
     fun updateDragPointer(pointerRoot: Offset) {
-        val current = activeDrag ?: return
-        activeDrag = current.copy(pointerRoot = pointerRoot)
-        hoveredTarget = hitTestDropTarget(pointerRoot)
+        if (!isDragging) return
+        if (dragPointerRoot == pointerRoot) return
+        dragPointerRoot = pointerRoot
+        val nextTarget = hitTestDropTarget(ghostCenterRoot)
+        if (nextTarget != hoveredTarget) {
+            hoveredTarget = nextTarget
+        }
+    }
+
+    fun updateDragLiftOffsetY(liftOffsetYPx: Float) {
+        if (dragLiftOffsetYPx == liftOffsetYPx) return
+        dragLiftOffsetYPx = liftOffsetYPx
+        if (isDragging) {
+            val nextTarget = hitTestDropTarget(ghostCenterRoot)
+            if (nextTarget != hoveredTarget) {
+                hoveredTarget = nextTarget
+            }
+        }
     }
 
     fun refreshHoveredTarget() {
+        if (!isDragging) return
+        val nextTarget = hitTestDropTarget(ghostCenterRoot)
+        if (nextTarget != hoveredTarget) {
+            hoveredTarget = nextTarget
+        }
+    }
+
+    fun markPendingDropPage(page: Int) {
+        if (page >= 0) {
+            pendingDropPage = page
+        }
+    }
+
+    fun beginSettling(target: DropTarget?, isRemove: Boolean) {
         val current = activeDrag ?: return
-        hoveredTarget = hitTestDropTarget(current.pointerRoot)
+        isSettling = true
+        isSettlingRemove = isRemove
+        settlingTarget = target
+        settlingItemId = current.itemId
+        settlingDrawerAppKey = if (current.source == DragSource.DRAWER && !isRemove) {
+            current.drawerApp?.componentKey
+        } else {
+            null
+        }
+        hoveredTarget = null
+    }
+
+    fun finishSettling() {
+        isSettling = false
+        isSettlingRemove = false
+        settlingItemId = null
+        settlingTarget = null
+        settlingDrawerAppKey = null
+        activeDrag = null
+        hoveredTarget = null
+        dragGrabOffset = Offset.Zero
+        dragLiftOffsetYPx = 0f
+    }
+
+    fun cancelSettleImmediately() {
+        if (isSettling || activeDrag != null) {
+            finishSettling()
+        }
     }
 
     fun clearDrag() {
-        activeDrag = null
-        hoveredTarget = null
+        finishSettling()
     }
 
     fun dismissOverlays() {
@@ -461,19 +741,33 @@ class LauncherDragController {
             }
         }
 
-        // 3. Active WorkspaceGrid page cell calculated directly from settled/target page boundsInRoot() THIRD
+        // 3. Active WorkspaceGrid page cell calculated from settled horizontal bounds and
+        //    page-specific vertical bounds. When the ghost's Y is inside the active Workspace
+        //    vertical band (below × Remove and above Dock), clamp X into grid horizontal bounds
+        //    so edge-zone drags after auto-paging to Page 1 never silently cancel back to Page 0.
         val activePage = activeScrollTargetPage ?: currentWorkspacePage
-        val gridBounds = pageGridBoundsRoot[activePage] ?: return null
-        if (gridBounds.width <= 0f || gridBounds.height <= 0f) return null
-        if (!gridBounds.contains(pointRoot)) return null
+        val gridBounds = resolveActiveGridBounds(activePage) ?: return null
+
+        val bandTop = if (current.source != DragSource.DRAWER && removeBoundsRoot != null) {
+            removeBoundsRoot!!.bottom
+        } else {
+            minOf(workspaceViewportBoundsRoot?.top ?: gridBounds.top, gridBounds.top)
+        }
+        val bandBottom = dockRowBoundsRoot?.top
+            ?: maxOf(workspaceViewportBoundsRoot?.bottom ?: gridBounds.bottom, gridBounds.bottom)
+
+        if (pointRoot.y < bandTop || pointRoot.y > bandBottom) return null
 
         val cols = gridColumns.coerceAtLeast(1)
         val rows = gridRows.coerceAtLeast(1)
         val cellWidth = gridBounds.width / cols
         val cellHeight = gridBounds.height / rows
 
-        val cellX = ((pointRoot.x - gridBounds.left) / cellWidth).toInt().coerceIn(0, cols - 1)
-        val cellY = ((pointRoot.y - gridBounds.top) / cellHeight).toInt().coerceIn(0, rows - 1)
+        val clampedX = pointRoot.x.coerceIn(gridBounds.left, gridBounds.right - 0.01f)
+        val clampedY = pointRoot.y.coerceIn(gridBounds.top, gridBounds.bottom - 0.01f)
+
+        val cellX = ((clampedX - gridBounds.left) / cellWidth).toInt().coerceIn(0, cols - 1)
+        val cellY = ((clampedY - gridBounds.top) / cellHeight).toInt().coerceIn(0, rows - 1)
 
         val occupantId = pageOccupants[activePage]?.get(cellX to cellY)
         val isEmptyOrSelf = occupantId == null || occupantId == draggedItem?.id
@@ -481,21 +775,23 @@ class LauncherDragController {
             return DropTarget.WorkspaceCell(page = activePage, cellX = cellX, cellY = cellY)
         }
 
-        // NEVER drop or merge an icon/folder onto any cell occupied by a widget.
+        // NEVER drop or merge an icon/folder onto any cell occupied by a widget;
+        // fall back smoothly to the nearest empty cell on the active page instead of cancelling.
         if (pageWidgetIds[activePage]?.contains(occupantId) == true) {
-            return null
+            return findNearestEmptyCell(activePage, cellX, cellY, draggedItem?.id, cols, rows)
         }
 
         if (isDraggingFolder) {
             return DropTarget.WorkspaceCell(page = activePage, cellX = cellX, cellY = cellY)
         }
 
-        // Prevent dropping a folder child onto its own parent folder cell
+        // Prevent dropping a folder child onto its own parent folder cell; fall back to nearest empty.
         if (draggedItem?.folderId != null && draggedItem.folderId == occupantId.toString()) {
-            return null
+            return findNearestEmptyCell(activePage, cellX, cellY, draggedItem.id, cols, rows)
         }
 
-        // Require pointer inside the inner 60% of an occupied cell for folder creation/merge
+        // Require ghost center inside the inner 60% of an occupied cell for folder creation/merge;
+        // otherwise fall back cleanly to the nearest empty cell on the current page.
         val cellLeft = gridBounds.left + cellX * cellWidth
         val cellTop = gridBounds.top + cellY * cellHeight
         val cellRect = Rect(
@@ -504,13 +800,44 @@ class LauncherDragController {
             right = cellLeft + cellWidth,
             bottom = cellTop + cellHeight
         )
-        return if (inner60PercentRect(cellRect).contains(pointRoot)) {
+        return if (inner60PercentRect(cellRect).contains(Offset(clampedX, clampedY))) {
             DropTarget.MergeIntoItem(
                 page = activePage,
                 cellX = cellX,
                 cellY = cellY,
                 targetItemId = occupantId
             )
+        } else {
+            findNearestEmptyCell(activePage, cellX, cellY, draggedItem?.id, cols, rows)
+        }
+    }
+
+    private fun findNearestEmptyCell(
+        page: Int,
+        originCol: Int,
+        originRow: Int,
+        ignoreItemId: Int?,
+        cols: Int,
+        rows: Int
+    ): DropTarget.WorkspaceCell? {
+        val occupants = pageOccupants[page]
+        var bestCol = -1
+        var bestRow = -1
+        var bestDist = Float.MAX_VALUE
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val occ = occupants?.get(c to r)
+                if (occ != null && occ != ignoreItemId) continue
+                val dist = hypot((c - originCol).toFloat(), (r - originRow).toFloat())
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestCol = c
+                    bestRow = r
+                }
+            }
+        }
+        return if (bestCol >= 0 && bestRow >= 0) {
+            DropTarget.WorkspaceCell(page = page, cellX = bestCol, cellY = bestRow)
         } else {
             null
         }

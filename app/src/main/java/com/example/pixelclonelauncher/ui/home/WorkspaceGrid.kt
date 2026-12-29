@@ -2,8 +2,11 @@ package com.example.pixelclonelauncher.ui.home
 
 import android.graphics.Rect
 import android.os.UserHandle
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
@@ -129,17 +133,30 @@ fun WorkspaceGrid(
     val widgetThemeVersion by (widgetHostManager?.themeVersion ?: fallbackThemeVersion)
         .collectAsStateWithLifecycle()
 
+    val isWorkspaceDragChromeVisible = dragController.isDragging || isWidgetMoveActive
+    val workspaceDragFrameAlpha by animateFloatAsState(
+        targetValue = if (isWorkspaceDragChromeVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "workspaceDragFrameAlpha"
+    )
+
     // Full-width HorizontalPager (0.dp contentPadding) so grid cell coordinates NEVER jump mid-drag.
     HorizontalPager(
         state = pagerState,
-        userScrollEnabled = dragController.activeDrag == null &&
+        userScrollEnabled = !dragController.isDragging &&
             !isWidgetMoveActive &&
             !isWidgetResizeActive &&
             !isTouchingAtAGlance,
         beyondViewportPageCount = 1,
         contentPadding = PaddingValues(0.dp),
         pageSpacing = 0.dp,
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    dragController.registerWorkspaceViewportBounds(coords.boundsInRoot())
+                }
+            }
     ) { page ->
         val pageItems = remember(items, page) {
             items.filter {
@@ -171,7 +188,7 @@ fun WorkspaceGrid(
             }
         }
 
-        val isDragging = dragController.activeDrag != null || isWidgetMoveActive
+        val isDragging = isWorkspaceDragChromeVisible
 
         // Fixed horizontal padding applied inside each page so bounds never shift during drag.
         // clipToBounds ensures Page 0 content (including At a Glance) never bleeds onto Page 1+.
@@ -180,29 +197,32 @@ fun WorkspaceGrid(
                 .fillMaxSize()
                 .clipToBounds()
                 .padding(horizontal = idleHorizontalPadding)
-                .then(
-                    if (isDragging) {
-                        Modifier
-                            .clip(cardShape)
-                            .background(
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.14f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.38f),
-                                shape = cardShape
-                            )
-                    } else {
-                        Modifier
-                    }
-                )
         ) {
+            // Synchronized 120ms rounded workspace drag frame (matches At a Glance & × Remove timing).
+            if (workspaceDragFrameAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = workspaceDragFrameAlpha }
+                        .clip(cardShape)
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.14f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.38f),
+                            shape = cardShape
+                        )
+                )
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
                 // At a Glance slot lives STRICTLY inside Page 0 so it scrolls away cleanly on Page 1+.
+                // Fades out over 120ms during active drag (excluding settle fade-out) so × Remove has clean space.
                 if (page == 0 && showAtAGlance) {
                     AtAGlanceSlot(
                         settings = settings,
-                        isDragActive = dragController.isDragging,
+                        isDragActive = isWorkspaceDragChromeVisible,
                         useDarkText = useDarkAtAGlanceText,
                         onDateClick = onAtAGlanceClick,
                         onRefreshWeather = onRefreshWeather,
@@ -228,7 +248,14 @@ fun WorkspaceGrid(
                         .padding(bottom = 12.dp)
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) {
-                                dragController.registerPageGridBounds(page, coords.boundsInRoot())
+                                val settled = !pagerState.isScrollInProgress &&
+                                    pagerState.currentPage == page &&
+                                    abs(pagerState.currentPageOffsetFraction) < 0.02f
+                                dragController.registerPageGridBounds(
+                                    page = page,
+                                    bounds = coords.boundsInRoot(),
+                                    isSettled = settled
+                                )
                             }
                         }
                         .then(
@@ -291,68 +318,91 @@ fun WorkspaceGrid(
                         )
                     }
 
-                    // Crisp drop preview strictly on the active target cell.
-                    if (isDragging && page == pagerState.currentPage) {
+                    // Smoothly gliding, phase-deferred drop-target outline matching the exact icon footprint.
+                    val previewPage = dragController.activeScrollTargetPage ?: pagerState.currentPage
+                    val activeOutlineTarget = if (isDragging && page == previewPage) {
                         when (val target = dragController.hoveredTarget) {
-                            is DropTarget.WorkspaceCell -> {
-                                if (target.page == page) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(cellWidth, cellHeight)
-                                            .offset(
-                                                x = cellWidth * target.cellX,
-                                                y = cellHeight * target.cellY
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size((56 * iconSizeScale + 12).dp)
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(Color.White.copy(alpha = 0.12f))
-                                                .border(
-                                                    width = 1.5.dp,
-                                                    color = Color.White.copy(alpha = 0.80f),
-                                                    shape = RoundedCornerShape(20.dp)
-                                                )
-                                        )
-                                    }
+                            is DropTarget.WorkspaceCell -> if (target.page == page) target else null
+                            is DropTarget.MergeIntoItem -> if (target.page == page) target else null
+                            else -> null
+                        }
+                    } else {
+                        null
+                    }
+                    val iconBaseDp = if (columns >= 5) 50f else 56f
+                    val iconSizeDp = (iconBaseDp * iconSizeScale).dp
+                    val iconSizePx = with(density) { iconSizeDp.toPx() }
+                    val appTopPadPx = with(density) { 4.dp.toPx() }
+
+                    val outlineX = remember(page) { Animatable(0f) }
+                    val outlineY = remember(page) { Animatable(0f) }
+                    val outlineAlpha = remember(page) { Animatable(0f) }
+                    var lastOutlineIsMerge by remember(page) { mutableStateOf(false) }
+
+                    LaunchedEffect(activeOutlineTarget, cellWidthPx, cellHeightPx, iconSizePx) {
+                        if (activeOutlineTarget != null) {
+                            val col = when (activeOutlineTarget) {
+                                is DropTarget.WorkspaceCell -> activeOutlineTarget.cellX
+                                is DropTarget.MergeIntoItem -> activeOutlineTarget.cellX
+                                else -> 0
+                            }
+                            val row = when (activeOutlineTarget) {
+                                is DropTarget.WorkspaceCell -> activeOutlineTarget.cellY
+                                is DropTarget.MergeIntoItem -> activeOutlineTarget.cellY
+                                else -> 0
+                            }
+                            val isMerge = activeOutlineTarget is DropTarget.MergeIntoItem
+                            lastOutlineIsMerge = isMerge
+                            val targetCenterX = (col + 0.5f) * cellWidthPx
+                            val targetCenterY = (row * cellHeightPx + appTopPadPx + iconSizePx / 2f)
+                                .coerceIn(0f, (rows * cellHeightPx).coerceAtLeast(0f))
+
+                            if (outlineAlpha.value <= 0.02f) {
+                                outlineX.snapTo(targetCenterX)
+                                outlineY.snapTo(targetCenterY)
+                                outlineAlpha.animateTo(1f, animationSpec = tween(durationMillis = 100))
+                            } else {
+                                val glideSpec = spring<Float>(
+                                    dampingRatio = 0.92f,
+                                    stiffness = 950f
+                                )
+                                launch { outlineX.animateTo(targetCenterX, animationSpec = glideSpec) }
+                                launch { outlineY.animateTo(targetCenterY, animationSpec = glideSpec) }
+                                if (outlineAlpha.value < 1f) {
+                                    launch { outlineAlpha.animateTo(1f, animationSpec = tween(durationMillis = 100)) }
                                 }
                             }
-
-                            is DropTarget.MergeIntoItem -> {
-                                if (target.page == page) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(cellWidth, cellHeight)
-                                            .offset(
-                                                x = cellWidth * target.cellX,
-                                                y = cellHeight * target.cellY
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size((56 * iconSizeScale + 16).dp)
-                                                .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.18f))
-                                                .border(
-                                                    width = 2.dp,
-                                                    color = Color.White.copy(alpha = 0.90f),
-                                                    shape = CircleShape
-                                                )
-                                        )
-                                    }
-                                }
-                            }
-
-                            else -> Unit
+                        } else if (outlineAlpha.value > 0f) {
+                            outlineAlpha.animateTo(0f, animationSpec = tween(durationMillis = 100))
                         }
                     }
 
+                    val outlineSizeDp = if (lastOutlineIsMerge) iconSizeDp + 16.dp else iconSizeDp + 12.dp
+                    val outlineSizePx = with(density) { outlineSizeDp.toPx() }
+                    val outlineShape = if (lastOutlineIsMerge) CircleShape else RoundedCornerShape(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(outlineSizeDp)
+                            .zIndex(2f)
+                            .graphicsLayer {
+                                translationX = outlineX.value - outlineSizePx / 2f
+                                translationY = outlineY.value - outlineSizePx / 2f
+                                alpha = outlineAlpha.value
+                            }
+                            .clip(outlineShape)
+                            .background(
+                                Color.White.copy(alpha = if (lastOutlineIsMerge) 0.18f else 0.12f)
+                            )
+                            .border(
+                                width = if (lastOutlineIsMerge) 2.dp else 1.5.dp,
+                                color = Color.White.copy(alpha = if (lastOutlineIsMerge) 0.90f else 0.80f),
+                                shape = outlineShape
+                            )
+                    )
+
                     // Render workspace items: simple clickable + hit-test registry ONLY (zero child drag gestures).
                     for (item in pageItems) {
-                        val isHidden = dragController.activeDrag?.itemId == item.id
+                        val isHidden = dragController.isItemHiddenForDragOrSettle(item)
                         val isLongPressed = longPressCtx?.item?.id == item.id
                         val shouldPopIn = revealItemId != null && item.id == revealItemId
 

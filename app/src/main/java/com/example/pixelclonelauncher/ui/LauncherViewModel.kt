@@ -25,6 +25,7 @@ import com.example.pixelclonelauncher.data.local.AppLaunchStat
 import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
+import com.example.pixelclonelauncher.data.local.DrawerFolder
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
@@ -115,6 +116,14 @@ class LauncherViewModel(
         .map { it.drawerGridColumns }
         .distinctUntilChanged()
 
+    private val hiddenAppsFlow = preferencesDataStore.settings
+        .map { it.hiddenAppComponentKeys }
+        .distinctUntilChanged()
+
+    private val showHiddenAppsInSearchFlow = preferencesDataStore.settings
+        .map { it.showHiddenAppsInSearch }
+        .distinctUntilChanged()
+
     private val dockAppsFlow = combine(appRepository.apps, dockCountFlow) { allApps, dockCount ->
         appRepository.resolveDefaultDockApps(allApps, dockCount)
     }
@@ -129,9 +138,12 @@ class LauncherViewModel(
         appRepository.apps,
         dockAppsFlow,
         preferencesDataStore.launchStats,
-        drawerColumnsFlow
-    ) { allApps, dockApps, launchStats, limit ->
-        computeSuggestedApps(allApps, launchStats, dockApps, limit)
+        drawerColumnsFlow,
+        hiddenAppsFlow
+    ) { allApps, dockApps, launchStats, limit, hiddenKeys ->
+        val visibleApps = if (hiddenKeys.isEmpty()) allApps else allApps.filter { it.componentKey !in hiddenKeys }
+        val visibleDock = if (hiddenKeys.isEmpty()) dockApps else dockApps.filter { it.componentKey !in hiddenKeys }
+        computeSuggestedApps(visibleApps, launchStats, visibleDock, limit)
     }.onEach { suggestedApps ->
         appRepository.prewarmIcons(suggestedApps)
     }
@@ -139,10 +151,18 @@ class LauncherViewModel(
     private val filteredAppsFlow = combine(
         appRepository.apps,
         searchQuery,
-        preferencesDataStore.launchStats
-    ) { allApps, query, launchStats ->
+        preferencesDataStore.launchStats,
+        hiddenAppsFlow,
+        showHiddenAppsInSearchFlow
+    ) { allApps, query, launchStats, hiddenKeys, showHiddenInSearch ->
+        val isSearching = query.isNotBlank()
+        val sourceApps = when {
+            hiddenKeys.isEmpty() -> allApps
+            isSearching && showHiddenInSearch -> allApps
+            else -> allApps.filter { it.componentKey !in hiddenKeys }
+        }
         DrawerSearchEngine.rankApps(
-            allApps = allApps,
+            allApps = sourceApps,
             rawQuery = query,
             launchStats = launchStats
         )
@@ -865,6 +885,10 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setShowDrawerSearchBar(show) }
     }
 
+    fun setAutoOpenKeyboardInDrawer(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setAutoOpenKeyboardInDrawer(enabled) }
+    }
+
     fun setShowSuggestedApps(show: Boolean) {
         viewModelScope.launch { preferencesDataStore.setShowSuggestedApps(show) }
     }
@@ -873,8 +897,59 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setDrawerGridColumns(columns) }
     }
 
+    fun setShowDrawerSectionHeaders(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowDrawerSectionHeaders(show) }
+    }
+
     fun setHideAppLabels(hide: Boolean) {
         viewModelScope.launch { preferencesDataStore.setHideAppLabels(hide) }
+    }
+
+    fun setHiddenAppComponentKeys(keys: Set<String>) {
+        viewModelScope.launch { preferencesDataStore.setHiddenAppComponentKeys(keys) }
+    }
+
+    fun setShowHiddenAppsInSearch(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowHiddenAppsInSearch(show) }
+    }
+
+    fun upsertDrawerFolder(folder: DrawerFolder) {
+        viewModelScope.launch {
+            val sanitized = folder.copy(
+                name = folder.name.trim().ifEmpty { "Folder" },
+                appComponentKeys = folder.appComponentKeys.distinct()
+            )
+            val current = uiState.value.settings.drawerFolders
+            val updated = if (current.any { it.id == sanitized.id }) {
+                current.map { if (it.id == sanitized.id) sanitized else it }
+            } else {
+                current + sanitized
+            }
+            preferencesDataStore.setDrawerFolders(updated)
+        }
+    }
+
+    fun renameDrawerFolder(folderId: String, newName: String) {
+        viewModelScope.launch {
+            val sanitized = newName.trim().ifEmpty { "Folder" }
+            val current = uiState.value.settings.drawerFolders
+            if (current.none { it.id == folderId }) return@launch
+            val updated = current.map { folder ->
+                if (folder.id == folderId && folder.name != sanitized) {
+                    folder.copy(name = sanitized)
+                } else {
+                    folder
+                }
+            }
+            preferencesDataStore.setDrawerFolders(updated)
+        }
+    }
+
+    fun deleteDrawerFolder(folderId: String) {
+        viewModelScope.launch {
+            val updated = uiState.value.settings.drawerFolders.filterNot { it.id == folderId }
+            preferencesDataStore.setDrawerFolders(updated)
+        }
     }
 
     fun setSearchContactsInDrawer(enabled: Boolean) {

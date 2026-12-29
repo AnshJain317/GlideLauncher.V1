@@ -61,7 +61,8 @@ fun MiniAppIcon(
     app: AppInfo,
     getCachedIcon: (AppInfo) -> AppIconSet?,
     loadIcon: suspend (AppInfo) -> AppIconSet?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAppDrawer: Boolean = false
 ) {
     var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
     LaunchedEffect(app.componentKey) {
@@ -70,7 +71,8 @@ fun MiniAppIcon(
         }
     }
     val themedConfig = LocalThemedIconConfig.current
-    val themedBitmap = rememberThemedIcon(app = app, enabled = themedConfig.enabled, sizePx = 96)
+    val effectiveThemed = if (isAppDrawer) themedConfig.enabledForDrawer() else themedConfig.enabled
+    val themedBitmap = rememberThemedIcon(app = app, enabled = effectiveThemed, sizePx = 96)
     val bitmapToShow = themedBitmap ?: iconSet?.icon
     if (bitmapToShow != null) {
         Image(
@@ -106,7 +108,10 @@ fun FolderIcon(
     isExternalLongPressed: Boolean = false,
     hapticFeedbackEnabled: Boolean = false,
     badgeCountOverride: Int? = null,
-    badgeStyleOverride: NotificationBadgeStyle? = null
+    badgeStyleOverride: NotificationBadgeStyle? = null,
+    labelColorOverride: Color? = null,
+    useLabelShadow: Boolean = overWallpaper,
+    isAppDrawer: Boolean = false
 ) {
     val shape: Shape = when (folderShape) {
         "Squircle" -> RoundedCornerShape(16.dp)
@@ -142,12 +147,17 @@ fun FolderIcon(
     val folderSize = (56 * iconSizeScale).dp
     val badgeConfig = LocalNotificationBadgeConfig.current
     val themedConfig = LocalThemedIconConfig.current
+    val effectiveThemed = if (isAppDrawer) themedConfig.enabledForDrawer() else themedConfig.enabled
     val badgeStyle = badgeStyleOverride ?: badgeConfig.style
-    val computedBadgeCount = remember(badgeConfig, childApps) {
-        badgeConfig.countForFolder(childApps.map { it.packageName })
+    val computedBadgeCount = remember(badgeConfig, childApps, isAppDrawer) {
+        if (isAppDrawer && !badgeConfig.showInAppDrawer) {
+            0
+        } else {
+            badgeConfig.countForFolder(childApps.map { it.packageName })
+        }
     }
     val folderBadgeCount = badgeCountOverride ?: computedBadgeCount
-    val targetFolderBg = if (themedConfig.enabled && themedConfig.bgArgb != 0) {
+    val targetFolderBg = if (effectiveThemed && themedConfig.bgArgb != 0) {
         val airyBg = Color(themedConfig.bgArgb)
         val blendFraction = if (themedConfig.isDarkTheme) 0.26f else 0.18f
         lerp(
@@ -155,7 +165,7 @@ fun FolderIcon(
             MaterialTheme.colorScheme.surfaceContainerHighest,
             blendFraction
         ).copy(alpha = 0.90f)
-    } else if (themedConfig.enabled) {
+    } else if (effectiveThemed) {
         val blendFraction = if (themedConfig.isDarkTheme) 0.25f else 0.20f
         lerp(
             MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -217,6 +227,7 @@ fun FolderIcon(
                         app = app,
                         getCachedIcon = getCachedIcon,
                         loadIcon = loadIcon,
+                        isAppDrawer = isAppDrawer,
                         modifier = Modifier.padding(6.dp)
                     )
                     Box(
@@ -251,12 +262,12 @@ fun FolderIcon(
                         ) {
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 if (childApps.isNotEmpty()) {
-                                    MiniAppIcon(childApps[0], getCachedIcon, loadIcon)
+                                    MiniAppIcon(childApps[0], getCachedIcon, loadIcon, isAppDrawer = isAppDrawer)
                                 }
                             }
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 if (childApps.size > 1) {
-                                    MiniAppIcon(childApps[1], getCachedIcon, loadIcon)
+                                    MiniAppIcon(childApps[1], getCachedIcon, loadIcon, isAppDrawer = isAppDrawer)
                                 }
                             }
                         }
@@ -268,12 +279,12 @@ fun FolderIcon(
                         ) {
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 if (childApps.size > 2) {
-                                    MiniAppIcon(childApps[2], getCachedIcon, loadIcon)
+                                    MiniAppIcon(childApps[2], getCachedIcon, loadIcon, isAppDrawer = isAppDrawer)
                                 }
                             }
                             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 if (childApps.size > 3) {
-                                    MiniAppIcon(childApps[3], getCachedIcon, loadIcon)
+                                    MiniAppIcon(childApps[3], getCachedIcon, loadIcon, isAppDrawer = isAppDrawer)
                                 }
                             }
                         }
@@ -301,7 +312,7 @@ fun FolderIcon(
             } else {
                 baseStyle
             }
-            val labelStyle = if (overWallpaper) {
+            val labelStyle = if (useLabelShadow) {
                 scaledStyle.copy(
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.55f),
@@ -315,7 +326,7 @@ fun FolderIcon(
             Text(
                 text = folderItem.folderName?.takeIf { it.isNotBlank() } ?: "Folder",
                 style = labelStyle,
-                color = if (overWallpaper) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = labelColorOverride ?: if (overWallpaper) Color.White else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

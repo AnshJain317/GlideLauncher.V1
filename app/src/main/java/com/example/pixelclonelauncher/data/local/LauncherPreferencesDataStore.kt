@@ -11,10 +11,12 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
@@ -46,9 +48,14 @@ class LauncherPreferencesDataStore(context: Context) {
             drawerSheetOpacity = (prefs[KEY_DRAWER_SHEET_OPACITY] ?: DEFAULT_DRAWER_OPACITY)
                 .coerceIn(MIN_OPACITY, MAX_OPACITY),
             showDrawerSearchBar = prefs[KEY_SHOW_DRAWER_SEARCH_BAR] ?: true,
+            autoOpenKeyboardInDrawer = prefs[KEY_AUTO_OPEN_KEYBOARD_IN_DRAWER] ?: false,
             showSuggestedApps = prefs[KEY_SHOW_SUGGESTED_APPS] ?: true,
             drawerGridColumns = (prefs[KEY_DRAWER_GRID_COLUMNS] ?: 4).coerceIn(4, 5),
+            showDrawerSectionHeaders = prefs[KEY_SHOW_DRAWER_SECTION_HEADERS] ?: false,
             hideAppLabels = prefs[KEY_HIDE_APP_LABELS] ?: false,
+            hiddenAppComponentKeys = prefs[KEY_HIDDEN_APP_COMPONENT_KEYS] ?: emptySet(),
+            showHiddenAppsInSearch = prefs[KEY_SHOW_HIDDEN_APPS_IN_SEARCH] ?: false,
+            drawerFolders = decodeDrawerFolders(prefs[KEY_DRAWER_FOLDERS_JSON]),
             searchContactsInDrawer = prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] ?: false,
             dockIconCount = (prefs[KEY_DOCK_ICON_COUNT] ?: 5).coerceIn(4, 6),
             showDock = prefs[KEY_SHOW_DOCK] ?: true,
@@ -155,6 +162,10 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_SHOW_DRAWER_SEARCH_BAR] = show }
     }
 
+    suspend fun setAutoOpenKeyboardInDrawer(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_OPEN_KEYBOARD_IN_DRAWER] = enabled }
+    }
+
     suspend fun setShowSuggestedApps(show: Boolean) {
         dataStore.edit { it[KEY_SHOW_SUGGESTED_APPS] = show }
     }
@@ -163,8 +174,24 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_DRAWER_GRID_COLUMNS] = columns.coerceIn(4, 5) }
     }
 
+    suspend fun setShowDrawerSectionHeaders(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_DRAWER_SECTION_HEADERS] = show }
+    }
+
     suspend fun setHideAppLabels(hide: Boolean) {
         dataStore.edit { it[KEY_HIDE_APP_LABELS] = hide }
+    }
+
+    suspend fun setHiddenAppComponentKeys(keys: Set<String>) {
+        dataStore.edit { it[KEY_HIDDEN_APP_COMPONENT_KEYS] = keys }
+    }
+
+    suspend fun setShowHiddenAppsInSearch(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_HIDDEN_APPS_IN_SEARCH] = show }
+    }
+
+    suspend fun setDrawerFolders(folders: List<DrawerFolder>) {
+        dataStore.edit { it[KEY_DRAWER_FOLDERS_JSON] = encodeDrawerFolders(folders) }
     }
 
     suspend fun setSearchContactsInDrawer(enabled: Boolean) {
@@ -546,9 +573,14 @@ class LauncherPreferencesDataStore(context: Context) {
             prefs[KEY_DRAWER_BLUR_RADIUS_PX] = settings.drawerBlurRadiusPx.coerceIn(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX)
             prefs[KEY_DRAWER_SHEET_OPACITY] = settings.drawerSheetOpacity.coerceIn(MIN_OPACITY, MAX_OPACITY)
             prefs[KEY_SHOW_DRAWER_SEARCH_BAR] = settings.showDrawerSearchBar
+            prefs[KEY_AUTO_OPEN_KEYBOARD_IN_DRAWER] = settings.autoOpenKeyboardInDrawer
             prefs[KEY_SHOW_SUGGESTED_APPS] = settings.showSuggestedApps
             prefs[KEY_DRAWER_GRID_COLUMNS] = settings.drawerGridColumns.coerceIn(4, 5)
+            prefs[KEY_SHOW_DRAWER_SECTION_HEADERS] = settings.showDrawerSectionHeaders
             prefs[KEY_HIDE_APP_LABELS] = settings.hideAppLabels
+            prefs[KEY_HIDDEN_APP_COMPONENT_KEYS] = settings.hiddenAppComponentKeys
+            prefs[KEY_SHOW_HIDDEN_APPS_IN_SEARCH] = settings.showHiddenAppsInSearch
+            prefs[KEY_DRAWER_FOLDERS_JSON] = encodeDrawerFolders(settings.drawerFolders)
             prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] = settings.searchContactsInDrawer
             prefs[KEY_SHOW_DOCK] = settings.showDock
             prefs[KEY_DOCK_ICON_COUNT] = settings.dockIconCount.coerceIn(4, 6)
@@ -678,9 +710,14 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_DRAWER_BLUR_RADIUS_PX = intPreferencesKey("drawer_blur_radius_px")
         private val KEY_DRAWER_SHEET_OPACITY = floatPreferencesKey("drawer_sheet_opacity")
         private val KEY_SHOW_DRAWER_SEARCH_BAR = booleanPreferencesKey("show_drawer_search_bar")
+        private val KEY_AUTO_OPEN_KEYBOARD_IN_DRAWER = booleanPreferencesKey("auto_open_keyboard_in_drawer")
         private val KEY_SHOW_SUGGESTED_APPS = booleanPreferencesKey("show_suggested_apps")
         private val KEY_DRAWER_GRID_COLUMNS = intPreferencesKey("drawer_grid_columns")
+        private val KEY_SHOW_DRAWER_SECTION_HEADERS = booleanPreferencesKey("show_drawer_section_headers")
         private val KEY_HIDE_APP_LABELS = booleanPreferencesKey("hide_app_labels")
+        private val KEY_HIDDEN_APP_COMPONENT_KEYS = stringSetPreferencesKey("hidden_app_component_keys")
+        private val KEY_SHOW_HIDDEN_APPS_IN_SEARCH = booleanPreferencesKey("show_hidden_apps_in_search")
+        private val KEY_DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         private val KEY_SEARCH_CONTACTS_IN_DRAWER = booleanPreferencesKey("search_contacts_in_drawer")
         private val KEY_DOCK_ICON_COUNT = intPreferencesKey("dock_icon_count")
         private val KEY_SHOW_DOCK = booleanPreferencesKey("show_dock")
@@ -773,5 +810,60 @@ class LauncherPreferencesDataStore(context: Context) {
 
         private const val FIELD_COUNT = "c"
         private const val FIELD_LAST_LAUNCHED = "t"
+        private const val FIELD_FOLDER_ID = "id"
+        private const val FIELD_FOLDER_NAME = "name"
+        private const val FIELD_FOLDER_APPS = "appComponentKeys"
+
+        fun encodeDrawerFoldersToJsonArray(folders: List<DrawerFolder>): JSONArray {
+            val array = JSONArray()
+            folders.forEach { folder ->
+                val cleanName = folder.name.trim().ifEmpty { "Folder" }
+                val appsArray = JSONArray()
+                folder.appComponentKeys.distinct().forEach { key ->
+                    if (key.isNotBlank()) appsArray.put(key)
+                }
+                val obj = JSONObject()
+                    .put(FIELD_FOLDER_ID, folder.id)
+                    .put(FIELD_FOLDER_NAME, cleanName)
+                    .put(FIELD_FOLDER_APPS, appsArray)
+                array.put(obj)
+            }
+            return array
+        }
+
+        fun encodeDrawerFolders(folders: List<DrawerFolder>): String =
+            encodeDrawerFoldersToJsonArray(folders).toString()
+
+        fun decodeDrawerFoldersFromJsonArray(array: JSONArray?): List<DrawerFolder> {
+            if (array == null || array.length() == 0) return emptyList()
+            val result = mutableListOf<DrawerFolder>()
+            val seenIds = HashSet<String>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString(FIELD_FOLDER_ID, "").trim()
+                if (id.isEmpty() || !seenIds.add(id)) continue
+                val name = obj.optString(FIELD_FOLDER_NAME, "Folder").trim().ifEmpty { "Folder" }
+                val appsJson = obj.optJSONArray(FIELD_FOLDER_APPS)
+                val appKeys = mutableListOf<String>()
+                if (appsJson != null) {
+                    val seenApps = HashSet<String>()
+                    for (j in 0 until appsJson.length()) {
+                        val key = appsJson.optString(j, "").trim()
+                        if (key.isNotEmpty() && seenApps.add(key)) {
+                            appKeys.add(key)
+                        }
+                    }
+                }
+                result.add(DrawerFolder(id = id, name = name, appComponentKeys = appKeys))
+            }
+            return result
+        }
+
+        fun decodeDrawerFolders(rawJson: String?): List<DrawerFolder> {
+            if (rawJson.isNullOrBlank()) return emptyList()
+            return runCatching {
+                decodeDrawerFoldersFromJsonArray(JSONArray(rawJson))
+            }.getOrDefault(emptyList())
+        }
     }
 }
