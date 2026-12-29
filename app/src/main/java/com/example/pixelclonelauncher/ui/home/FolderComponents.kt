@@ -1,0 +1,273 @@
+package com.example.pixelclonelauncher.ui.home
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.pixelclonelauncher.data.apps.AppIconSet
+import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+
+@Composable
+fun MiniAppIcon(
+    app: AppInfo,
+    getCachedIcon: (AppInfo) -> AppIconSet?,
+    loadIcon: suspend (AppInfo) -> AppIconSet?,
+    modifier: Modifier = Modifier
+) {
+    var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
+    LaunchedEffect(app.componentKey) {
+        if (iconSet == null) {
+            iconSet = loadIcon(app)
+        }
+    }
+    val currentIcons = iconSet
+    if (currentIcons != null) {
+        Image(
+            bitmap = currentIcons.icon,
+            contentDescription = app.label,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.fillMaxSize()
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.35f))
+        )
+    }
+}
+
+@Composable
+fun FolderIcon(
+    folderItem: WorkspaceItemEntity,
+    childApps: List<AppInfo>,
+    folderShape: String,
+    getCachedIcon: (AppInfo) -> AppIconSet?,
+    loadIcon: suspend (AppInfo) -> AppIconSet?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showLabel: Boolean = true,
+    overWallpaper: Boolean = true,
+    iconSizeScale: Float = 1.0f,
+    labelFontScale: Float = 1.0f,
+    enableClick: Boolean = true,
+    isExternalLongPressed: Boolean = false,
+    hapticFeedbackEnabled: Boolean = false
+) {
+    val shape: Shape = when (folderShape) {
+        "Squircle" -> RoundedCornerShape(16.dp)
+        "Rounded Square" -> RoundedCornerShape(10.dp)
+        "Teardrop" -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 24.dp, bottomEnd = 6.dp)
+        else -> CircleShape
+    }
+
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enableClick) 0.92f else 1f,
+        animationSpec = spring(stiffness = 650f, dampingRatio = 0.65f),
+        label = "folderPressScale"
+    )
+    val longPressPulse = remember { Animatable(1f) }
+    LaunchedEffect(isExternalLongPressed) {
+        if (isExternalLongPressed) {
+            longPressPulse.animateTo(
+                targetValue = 0.92f,
+                animationSpec = spring(stiffness = 650f, dampingRatio = 0.72f)
+            )
+            longPressPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(stiffness = 650f, dampingRatio = 0.62f)
+            )
+        } else if (longPressPulse.value != 1f) {
+            longPressPulse.animateTo(1f, animationSpec = spring(stiffness = 650f))
+        }
+    }
+
+    val folderSize = (56 * iconSizeScale).dp
+    val folderBgColor by animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f),
+        animationSpec = tween(durationMillis = 220),
+        label = "folderIconBg"
+    )
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (enableClick) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = {
+                            if (hapticFeedbackEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onClick()
+                        }
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(folderSize)
+                .graphicsLayer {
+                    val combinedScale = pressScale * longPressPulse.value
+                    scaleX = combinedScale
+                    scaleY = combinedScale
+                }
+                .clip(shape)
+                .background(folderBgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            if (folderItem.isCoverMode && childApps.isNotEmpty()) {
+                val app = childApps.first()
+                MiniAppIcon(
+                    app = app,
+                    getCachedIcon = getCachedIcon,
+                    loadIcon = loadIcon,
+                    modifier = Modifier.padding(6.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f))
+                        .padding(2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            } else {
+                // 2x2 preview grid with 6.dp outer padding and 4.dp cell spacing
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            if (childApps.isNotEmpty()) {
+                                MiniAppIcon(childApps[0], getCachedIcon, loadIcon)
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            if (childApps.size > 1) {
+                                MiniAppIcon(childApps[1], getCachedIcon, loadIcon)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            if (childApps.size > 2) {
+                                MiniAppIcon(childApps[2], getCachedIcon, loadIcon)
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            if (childApps.size > 3) {
+                                MiniAppIcon(childApps[3], getCachedIcon, loadIcon)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showLabel) {
+            Spacer(modifier = Modifier.height(6.dp))
+            val baseStyle = MaterialTheme.typography.labelMedium
+            val scaledStyle = if (labelFontScale != 1.0f) {
+                baseStyle.copy(fontSize = baseStyle.fontSize * labelFontScale)
+            } else {
+                baseStyle
+            }
+            val labelStyle = if (overWallpaper) {
+                scaledStyle.copy(
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 4f
+                    )
+                )
+            } else {
+                scaledStyle
+            }
+            Text(
+                text = folderItem.folderName?.takeIf { it.isNotBlank() } ?: "Folder",
+                style = labelStyle,
+                color = if (overWallpaper) Color.White else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}

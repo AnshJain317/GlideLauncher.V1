@@ -1,0 +1,40 @@
+# Built application files
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Gradle & Kotlin caches / build outputs
+.gradle/
+.kotlin/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine configuration
+local.properties
+
+# Android Studio / IntelliJ IDEA user files
+*.iml
+*.iws
+.idea/caches/
+.idea/libraries/
+.idea/modules.xml
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/deploymentTargetSelector.xml
+.idea/tasks.xml
+.idea/shelf/
+.idea/httpRequests/
+
+# Signing keys (never commit secrets)
+*.jks
+*.keystore
+
+# OS / misc
+.DS_Store
+Thumbs.db
+*.log

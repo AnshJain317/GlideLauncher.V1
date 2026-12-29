@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">PixelCloneLauncher</string>
+    <string name="search_apps_hint">Search apps</string>
+    <string name="search_pill_cd">Search</string>
+    <string name="voice_search_cd">Voice search</string>
+    <string name="lens_search_cd">Visual search</string>
+    <string name="clear_search_cd">Clear search</string>
+    <string name="all_apps_header">All apps</string>
+    <string name="no_apps_found">No apps match \"%1$s\"</string>
+    <string name="at_a_glance_cd">Open calendar</string>
+    <string name="drawer_handle_cd">App drawer</string>
+    <string name="shortcut_gemini_live">Gemini</string>
+    <string name="shortcut_translate">Translate</string>
+    <string name="shortcut_song_search">Song Search</string>
+    <string name="shortcut_weather">Weather</string>
+    <string name="shortcut_dictionary">Dictionary</string>
+    <string name="action_unavailable">No compatible app found</string>
+
+    <!-- Long-press Home Menu -->
+    <string name="menu_wallpaper_style">Wallpaper &amp; style</string>
+    <string name="menu_widgets">Widgets</string>
+    <string name="menu_home_settings">Home settings</string>
+    <string name="widgets_coming_soon">Widgets are coming in Milestone 4</string>
+
+    <!-- Settings Hub -->
+    <string name="settings_title">Home settings</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_back_cd">Back</string>
+    <string name="settings_no_results">No settings match \"%1$s\"</string>
+    <string name="coming_next_milestone">Coming in next milestone</string>
+</resources>

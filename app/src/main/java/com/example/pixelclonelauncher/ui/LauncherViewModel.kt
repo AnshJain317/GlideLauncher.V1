@@ -1,0 +1,930 @@
+package com.example.pixelclonelauncher.ui
+
+import android.graphics.Rect
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.pixelclonelauncher.AppContainer
+import com.example.pixelclonelauncher.data.apps.AppIconSet
+import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.apps.AppRepository
+import com.example.pixelclonelauncher.data.local.AppLaunchStat
+import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.ItemType
+import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.SearchPillShortcut
+import com.example.pixelclonelauncher.data.local.WorkspaceItemDao
+import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+@Immutable
+data class HomeRevealEvent(
+    val itemId: Int,
+    val pageIndex: Int,
+    val token: Long = System.nanoTime()
+)
+
+@Immutable
+data class LauncherUiState(
+    val isLoading: Boolean = true,
+    val allApps: List<AppInfo> = emptyList(),
+    val filteredApps: List<AppInfo> = emptyList(),
+    val dockApps: List<AppInfo> = emptyList(),
+    val suggestedApps: List<AppInfo> = emptyList(),
+    val searchQuery: String = "",
+    val settings: LauncherSettings = LauncherSettings(),
+    val workspaceItems: List<WorkspaceItemEntity> = emptyList()
+)
+
+/**
+ * Unidirectional MVVM ViewModel driving the Home shell, Frosted App Drawer, and Settings Hub.
+ */
+class LauncherViewModel(
+    private val appRepository: AppRepository,
+    private val preferencesDataStore: LauncherPreferencesDataStore,
+    private val workspaceItemDao: WorkspaceItemDao
+) : ViewModel() {
+
+    private val searchQuery = MutableStateFlow("")
+    private val workspaceMutex = Mutex()
+    private val _homeRevealEvent = MutableStateFlow<HomeRevealEvent?>(null)
+    val homeRevealEvent: StateFlow<HomeRevealEvent?> = _homeRevealEvent
+
+    fun consumeHomeRevealEvent() {
+        _homeRevealEvent.value = null
+    }
+
+    private val dockCountFlow = preferencesDataStore.settings
+        .map { it.dockIconCount }
+        .distinctUntilChanged()
+
+    private val drawerColumnsFlow = preferencesDataStore.settings
+        .map { it.drawerGridColumns }
+        .distinctUntilChanged()
+
+    private val dockAppsFlow = combine(appRepository.apps, dockCountFlow) { allApps, dockCount ->
+        appRepository.resolveDefaultDockApps(allApps, dockCount)
+    }
+        .onEach { dockApps -> appRepository.prewarmIcons(dockApps) }
+        .shareIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            replay = 1
+        )
+
+    private val suggestedAppsFlow = combine(
+        appRepository.apps,
+        dockAppsFlow,
+        preferencesDataStore.launchStats,
+        drawerColumnsFlow
+    ) { allApps, dockApps, launchStats, limit ->
+        computeSuggestedApps(allApps, launchStats, dockApps, limit)
+    }.onEach { suggestedApps ->
+        appRepository.prewarmIcons(suggestedApps)
+    }
+
+    val uiState: StateFlow<LauncherUiState> = combine(
+        appRepository.apps,
+        appRepository.isLoading,
+        dockAppsFlow,
+        suggestedAppsFlow,
+        preferencesDataStore.settings,
+        searchQuery,
+        workspaceItemDao.getAllItems()
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val allApps = values[0] as List<AppInfo>
+        val isLoading = values[1] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val dockApps = values[2] as List<AppInfo>
+        @Suppress("UNCHECKED_CAST")
+        val suggestedApps = values[3] as List<AppInfo>
+        val settings = values[4] as LauncherSettings
+        val query = values[5] as String
+        @Suppress("UNCHECKED_CAST")
+        val rawWorkspaceItems = values[6] as List<WorkspaceItemEntity>
+
+        LauncherUiState(
+            isLoading = isLoading,
+            allApps = allApps,
+            filteredApps = filterApps(allApps, query),
+            dockApps = dockApps,
+            suggestedApps = suggestedApps,
+            searchQuery = query,
+            settings = settings,
+            workspaceItems = deduplicateFolderItemsInMemory(rawWorkspaceItems)
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = LauncherUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                if (workspaceItemDao.getItemCount() == 0) {
+                    val loadedApps = appRepository.apps.filter { it.isNotEmpty() }.first()
+                    if (workspaceItemDao.getItemCount() == 0) {
+                        seedWorkspaceItems(loadedApps)
+                    }
+                } else {
+                    cleanupFoldersInRoom()
+                }
+            }
+        }
+    }
+
+    private suspend fun seedWorkspaceItems(allApps: List<AppInfo>) {
+        if (allApps.isEmpty()) return
+
+        val items = mutableListOf<WorkspaceItemEntity>()
+
+        // Seed default dock apps from Room once on first launch.
+        val dockApps = appRepository.resolveDefaultDockApps(allApps, 4)
+        dockApps.forEachIndexed { index, app ->
+            items.add(
+                WorkspaceItemEntity(
+                    type = ItemType.APP,
+                    pageIndex = 0,
+                    cellX = index,
+                    cellY = 0,
+                    container = ContainerType.DOCK,
+                    packageName = app.packageName,
+                    activityName = app.activityName
+                )
+            )
+        }
+
+        // Seed 4 starter apps on Home page 0, row 3.
+        val dockKeys = dockApps.map { it.componentKey }.toSet()
+        val remainingApps = allApps.filter { it.componentKey !in dockKeys }.take(4)
+        remainingApps.forEachIndexed { index, app ->
+            items.add(
+                WorkspaceItemEntity(
+                    type = ItemType.APP,
+                    pageIndex = 0,
+                    cellX = index,
+                    cellY = 3,
+                    container = ContainerType.WORKSPACE,
+                    packageName = app.packageName,
+                    activityName = app.activityName
+                )
+            )
+        }
+
+        workspaceItemDao.insertItems(items)
+    }
+
+    private fun appIdentityKey(item: WorkspaceItemEntity): String =
+        "${item.packageName.orEmpty()}::${item.activityName.orEmpty()}::${item.shortcutId.orEmpty()}"
+
+    private fun deduplicateFolderItemsInMemory(items: List<WorkspaceItemEntity>): List<WorkspaceItemEntity> {
+        val seenByFolder = HashMap<String, MutableSet<String>>()
+        return items.filter { item ->
+            val fid = item.folderId
+            if (fid == null) {
+                true
+            } else {
+                val seen = seenByFolder.getOrPut(fid) { HashSet() }
+                seen.add(appIdentityKey(item))
+            }
+        }
+    }
+
+    private suspend fun cleanupFoldersInRoom() {
+        val allItems = workspaceItemDao.getAllItemsOnce()
+        val byFolder = allItems.filter { it.folderId != null }.groupBy { it.folderId!! }
+        val toDelete = mutableListOf<WorkspaceItemEntity>()
+
+        for ((folderId, children) in byFolder) {
+            val seen = HashSet<String>()
+            val unique = mutableListOf<WorkspaceItemEntity>()
+            for (child in children.sortedBy { it.id }) {
+                if (seen.add(appIdentityKey(child))) {
+                    unique.add(child)
+                } else {
+                    toDelete.add(child)
+                }
+            }
+
+            val folderEntity = allItems.find { it.type == ItemType.FOLDER && it.id.toString() == folderId }
+            if (folderEntity == null) {
+                toDelete.addAll(unique)
+            } else if (unique.size < 2) {
+                unwrapFolderIfNeeded(allItems - toDelete.toSet(), folderId)
+            }
+        }
+
+        toDelete.forEach { workspaceItemDao.deleteItem(it) }
+    }
+
+    private suspend fun unwrapFolderIfNeeded(allItemsSnapshot: List<WorkspaceItemEntity>, folderId: String) {
+        val folderEntity = allItemsSnapshot.find {
+            it.type == ItemType.FOLDER && it.id.toString() == folderId
+        } ?: return
+
+        val remaining = allItemsSnapshot
+            .filter { it.folderId == folderId }
+            .distinctBy { appIdentityKey(it) }
+
+        when {
+            remaining.isEmpty() -> {
+                workspaceItemDao.deleteItem(folderEntity)
+            }
+            remaining.size == 1 -> {
+                val survivor = remaining.first()
+                workspaceItemDao.updateItem(
+                    survivor.copy(
+                        folderId = null,
+                        pageIndex = folderEntity.pageIndex,
+                        cellX = folderEntity.cellX,
+                        cellY = folderEntity.cellY,
+                        container = folderEntity.container
+                    )
+                )
+                workspaceItemDao.deleteItem(folderEntity)
+            }
+            else -> {
+                // Re-index child slots cleanly.
+                val reindexed = remaining.mapIndexed { idx, child ->
+                    if (child.cellX != idx || child.cellY != 0) {
+                        child.copy(cellX = idx, cellY = 0)
+                    } else {
+                        null
+                    }
+                }.filterNotNull()
+                if (reindexed.isNotEmpty()) {
+                    workspaceItemDao.updateItems(reindexed)
+                }
+            }
+        }
+    }
+
+    fun getCachedIcon(app: AppInfo): AppIconSet? = appRepository.getCachedIcon(app)
+
+    fun moveWorkspaceItem(
+        item: WorkspaceItemEntity,
+        page: Int,
+        cellX: Int,
+        cellY: Int,
+        container: ContainerType = ContainerType.WORKSPACE,
+        allowMerge: Boolean = false
+    ) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val allItems = workspaceItemDao.getAllItemsOnce()
+                val current = allItems.find { it.id == item.id } ?: return@withLock
+                val targetPage = if (container == ContainerType.DOCK) 0 else page
+                val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
+
+                // Same exact spot -> no-op.
+                if (current.folderId == null &&
+                    current.container == container &&
+                    current.pageIndex == targetPage &&
+                    current.cellX == cellX &&
+                    current.cellY == targetCellY
+                ) {
+                    return@withLock
+                }
+
+                val existingItem = allItems.find {
+                    it.folderId == null &&
+                        it.id != current.id &&
+                        it.container == container &&
+                        it.pageIndex == targetPage &&
+                        it.cellX == cellX &&
+                        it.cellY == targetCellY
+                }
+
+                val oldFolderId = current.folderId
+
+                // Dragging a child out onto its own parent folder -> keep it inside.
+                if (existingItem != null &&
+                    oldFolderId != null &&
+                    existingItem.type == ItemType.FOLDER &&
+                    existingItem.id.toString() == oldFolderId
+                ) {
+                    return@withLock
+                }
+
+                when {
+                    // Empty target cell / empty dock slot -> simple move.
+                    existingItem == null -> {
+                        workspaceItemDao.updateItem(
+                            current.copy(
+                                pageIndex = targetPage,
+                                cellX = cellX,
+                                cellY = targetCellY,
+                                container = container,
+                                folderId = null
+                            )
+                        )
+                        if (oldFolderId != null) {
+                            unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
+                        }
+                    }
+
+                    // DOCK <-> DOCK reorder: swap cleanly.
+                    current.folderId == null &&
+                        current.container == ContainerType.DOCK &&
+                        container == ContainerType.DOCK -> {
+                        workspaceItemDao.updateItems(
+                            listOf(
+                                current.copy(pageIndex = 0, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
+                                existingItem.copy(pageIndex = 0, cellX = current.cellX, cellY = 0, container = ContainerType.DOCK)
+                            )
+                        )
+                    }
+
+                    // WORKSPACE -> occupied DOCK slot: swap cleanly.
+                    current.folderId == null &&
+                        current.container == ContainerType.WORKSPACE &&
+                        container == ContainerType.DOCK -> {
+                        workspaceItemDao.updateItems(
+                            listOf(
+                                current.copy(pageIndex = 0, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
+                                existingItem.copy(
+                                    pageIndex = current.pageIndex,
+                                    cellX = current.cellX,
+                                    cellY = current.cellY,
+                                    container = ContainerType.WORKSPACE
+                                )
+                            )
+                        )
+                    }
+
+                    // Dragging an APP out of a FOLDER onto an occupied DOCK slot: swap cleanly if occupant is an APP.
+                    oldFolderId != null &&
+                        container == ContainerType.DOCK -> {
+                        if (existingItem.type == ItemType.APP) {
+                            val folderSiblings = allItems.filter { it.folderId == oldFolderId && it.id != current.id }
+                            val duplicateInFolder = folderSiblings.any {
+                                appIdentityKey(it) == appIdentityKey(existingItem)
+                            }
+                            if (!duplicateInFolder) {
+                                workspaceItemDao.updateItems(
+                                    listOf(
+                                        current.copy(
+                                            folderId = null,
+                                            pageIndex = 0,
+                                            cellX = cellX,
+                                            cellY = 0,
+                                            container = ContainerType.DOCK
+                                        ),
+                                        existingItem.copy(
+                                            folderId = oldFolderId,
+                                            pageIndex = current.pageIndex,
+                                            cellX = current.cellX,
+                                            cellY = current.cellY,
+                                            container = ContainerType.WORKSPACE
+                                        )
+                                    )
+                                )
+                            } else {
+                                // Still pull the child out only if there is an empty dock slot? Better: keep clean and no-op.
+                                return@withLock
+                            }
+                        } else if (existingItem.type == ItemType.FOLDER && current.type == ItemType.APP) {
+                            val targetFolderId = existingItem.id.toString()
+                            val targetChildren = allItems.filter { it.folderId == targetFolderId }
+                            if (targetChildren.none { appIdentityKey(it) == appIdentityKey(current) }) {
+                                workspaceItemDao.updateItem(
+                                    current.copy(
+                                        folderId = targetFolderId,
+                                        pageIndex = 0,
+                                        cellX = targetChildren.size,
+                                        cellY = 0,
+                                        container = ContainerType.DOCK
+                                    )
+                                )
+                                unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
+                            }
+                        }
+                    }
+
+                    // Dropping an APP onto an existing FOLDER -> add (deduplicated) only when allowMerge is true.
+                    allowMerge && current.type == ItemType.APP && existingItem.type == ItemType.FOLDER -> {
+                        val targetFolderId = existingItem.id.toString()
+                        val targetChildren = allItems.filter { it.folderId == targetFolderId }
+                        val isDuplicate = targetChildren.any { appIdentityKey(it) == appIdentityKey(current) }
+                        if (!isDuplicate) {
+                            workspaceItemDao.updateItem(
+                                current.copy(
+                                    folderId = targetFolderId,
+                                    pageIndex = existingItem.pageIndex,
+                                    cellX = targetChildren.size,
+                                    cellY = 0,
+                                    container = existingItem.container
+                                )
+                            )
+                            if (oldFolderId != null) {
+                                unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
+                            }
+                        }
+                    }
+
+                    // Dropping an APP onto another APP on WORKSPACE -> create a new Folder only when allowMerge is true.
+                    allowMerge && current.type == ItemType.APP && existingItem.type == ItemType.APP -> {
+                        if (appIdentityKey(existingItem) == appIdentityKey(current)) {
+                            return@withLock
+                        }
+                        val folder = WorkspaceItemEntity(
+                            type = ItemType.FOLDER,
+                            pageIndex = targetPage,
+                            cellX = cellX,
+                            cellY = targetCellY,
+                            container = container,
+                            folderName = "Folder",
+                            isCoverMode = false
+                        )
+                        val newFolderId = workspaceItemDao.insertItem(folder).toString()
+                        workspaceItemDao.updateItems(
+                            listOf(
+                                existingItem.copy(folderId = newFolderId, cellX = 0, cellY = 0),
+                                current.copy(
+                                    folderId = newFolderId,
+                                    cellX = 1,
+                                    cellY = 0,
+                                    pageIndex = targetPage,
+                                    container = container
+                                )
+                            )
+                        )
+                        if (oldFolderId != null) {
+                            unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
+                        }
+                    }
+
+                    // Dropping a FOLDER onto any occupied cell -> swap cleanly.
+                    current.type == ItemType.FOLDER && current.folderId == null -> {
+                        workspaceItemDao.updateItems(
+                            listOf(
+                                current.copy(
+                                    pageIndex = targetPage,
+                                    cellX = cellX,
+                                    cellY = targetCellY,
+                                    container = container
+                                ),
+                                existingItem.copy(
+                                    pageIndex = current.pageIndex,
+                                    cellX = current.cellX,
+                                    cellY = current.cellY,
+                                    container = current.container
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeWorkspaceItem(item: WorkspaceItemEntity) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val allItems = workspaceItemDao.getAllItemsOnce()
+                val current = allItems.find { it.id == item.id } ?: return@withLock
+                val oldFolderId = current.folderId
+
+                workspaceItemDao.deleteItem(current)
+
+                if (oldFolderId != null) {
+                    unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
+                } else if (current.type == ItemType.FOLDER) {
+                    workspaceItemDao.deleteByFolderId(current.id.toString())
+                }
+            }
+        }
+    }
+
+    fun renameFolder(folderId: Int, newName: String) {
+        val sanitized = newName.trim().ifEmpty { "Folder" }
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val current = workspaceItemDao.getAllItemsOnce().find { it.id == folderId } ?: return@withLock
+                if (current.folderName != sanitized) {
+                    workspaceItemDao.updateItem(current.copy(folderName = sanitized))
+                }
+            }
+        }
+    }
+
+    fun updateWorkspaceItem(item: WorkspaceItemEntity) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val current = workspaceItemDao.getAllItemsOnce().find { it.id == item.id } ?: return@withLock
+                workspaceItemDao.updateItem(
+                    current.copy(
+                        customLabel = item.customLabel,
+                        folderName = item.folderName,
+                        isCoverMode = item.isCoverMode,
+                        swipeUpPackageName = item.swipeUpPackageName
+                    )
+                )
+            }
+        }
+    }
+
+    fun addAppToWorkspace(
+        app: AppInfo,
+        page: Int,
+        cellX: Int,
+        cellY: Int,
+        container: ContainerType = ContainerType.WORKSPACE,
+        allowMerge: Boolean = false
+    ) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val allItems = workspaceItemDao.getAllItemsOnce()
+                val targetPage = if (container == ContainerType.DOCK) 0 else page
+                val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
+                val appKey = "${app.packageName}::${app.activityName}"
+
+                val existingItem = allItems.find {
+                    it.folderId == null &&
+                        it.container == container &&
+                        it.pageIndex == targetPage &&
+                        it.cellX == cellX &&
+                        it.cellY == targetCellY
+                }
+
+                when {
+                    existingItem == null -> {
+                        workspaceItemDao.insertItem(
+                            WorkspaceItemEntity(
+                                type = ItemType.APP,
+                                pageIndex = targetPage,
+                                cellX = cellX,
+                                cellY = targetCellY,
+                                container = container,
+                                packageName = app.packageName,
+                                activityName = app.activityName
+                            )
+                        )
+                    }
+
+                    allowMerge && existingItem.type == ItemType.FOLDER -> {
+                        val targetFolderId = existingItem.id.toString()
+                        val targetChildren = allItems.filter { it.folderId == targetFolderId }
+                        val isDuplicate = targetChildren.any { appIdentityKey(it) == appKey }
+                        if (!isDuplicate) {
+                            workspaceItemDao.insertItem(
+                                WorkspaceItemEntity(
+                                    type = ItemType.APP,
+                                    pageIndex = existingItem.pageIndex,
+                                    cellX = targetChildren.size,
+                                    cellY = 0,
+                                    container = existingItem.container,
+                                    packageName = app.packageName,
+                                    activityName = app.activityName,
+                                    folderId = targetFolderId
+                                )
+                            )
+                        }
+                    }
+
+                    allowMerge && existingItem.type == ItemType.APP -> {
+                        if (appIdentityKey(existingItem) == appKey) return@withLock
+                        val folder = WorkspaceItemEntity(
+                            type = ItemType.FOLDER,
+                            pageIndex = targetPage,
+                            cellX = cellX,
+                            cellY = targetCellY,
+                            container = container,
+                            folderName = "Folder",
+                            isCoverMode = false
+                        )
+                        val newFolderId = workspaceItemDao.insertItem(folder).toString()
+                        workspaceItemDao.updateItem(existingItem.copy(folderId = newFolderId, cellX = 0, cellY = 0))
+                        workspaceItemDao.insertItem(
+                            WorkspaceItemEntity(
+                                type = ItemType.APP,
+                                pageIndex = targetPage,
+                                cellX = 1,
+                                cellY = 0,
+                                container = container,
+                                packageName = app.packageName,
+                                activityName = app.activityName,
+                                folderId = newFolderId
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun addAppToHomeFirstAvailable(
+        app: AppInfo,
+        columns: Int = 4,
+        rows: Int = 5,
+        onAdded: ((itemId: Int, pageIndex: Int) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val inserted = workspaceMutex.withLock {
+                val items = workspaceItemDao.getAllItemsOnce()
+                    .filter { it.container == ContainerType.WORKSPACE && it.folderId == null }
+                var found: Pair<Int, Pair<Int, Int>>? = null
+                outer@ for (page in 0..5) {
+                    for (y in 0 until rows) {
+                        for (x in 0 until columns) {
+                            val occupied = items.any { it.pageIndex == page && it.cellX == x && it.cellY == y }
+                            if (!occupied) {
+                                found = page to (x to y)
+                                break@outer
+                            }
+                        }
+                    }
+                }
+                val target = found ?: return@withLock null
+                val (page, coords) = target
+                val id = workspaceItemDao.insertItem(
+                    WorkspaceItemEntity(
+                        type = ItemType.APP,
+                        pageIndex = page,
+                        cellX = coords.first,
+                        cellY = coords.second,
+                        container = ContainerType.WORKSPACE,
+                        packageName = app.packageName,
+                        activityName = app.activityName
+                    )
+                ).toInt()
+                id to page
+            }
+            if (inserted != null) {
+                val (id, page) = inserted
+                _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
+                onAdded?.invoke(id, page)
+            }
+        }
+    }
+
+    fun addShortcutToHomeFirstAvailable(
+        packageName: String,
+        activityName: String?,
+        shortcutId: String,
+        label: String,
+        columns: Int = 4,
+        rows: Int = 5,
+        onAdded: ((itemId: Int, pageIndex: Int) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val inserted = workspaceMutex.withLock {
+                val items = workspaceItemDao.getAllItemsOnce()
+                    .filter { it.container == ContainerType.WORKSPACE && it.folderId == null }
+                var found: Pair<Int, Pair<Int, Int>>? = null
+                outer@ for (page in 0..5) {
+                    for (y in 0 until rows) {
+                        for (x in 0 until columns) {
+                            val occupied = items.any { it.pageIndex == page && it.cellX == x && it.cellY == y }
+                            if (!occupied) {
+                                found = page to (x to y)
+                                break@outer
+                            }
+                        }
+                    }
+                }
+                val target = found ?: return@withLock null
+                val (page, coords) = target
+                val id = workspaceItemDao.insertItem(
+                    WorkspaceItemEntity(
+                        type = ItemType.APP,
+                        pageIndex = page,
+                        cellX = coords.first,
+                        cellY = coords.second,
+                        container = ContainerType.WORKSPACE,
+                        packageName = packageName,
+                        activityName = activityName,
+                        customLabel = label,
+                        shortcutId = shortcutId
+                    )
+                ).toInt()
+                id to page
+            }
+            if (inserted != null) {
+                val (id, page) = inserted
+                _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
+                onAdded?.invoke(id, page)
+            }
+        }
+    }
+
+    suspend fun loadIcon(app: AppInfo): AppIconSet? = appRepository.loadIcon(app)
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun clearSearchQuery() {
+        searchQuery.value = ""
+    }
+
+    fun launchApp(app: AppInfo, sourceBounds: Rect?): Boolean {
+        val launched = appRepository.appLauncher.launch(app, sourceBounds)
+        if (launched) {
+            viewModelScope.launch {
+                preferencesDataStore.recordAppLaunch(app.statsKey)
+            }
+        }
+        return launched
+    }
+
+    // Live DataStore settings setters
+    fun setEnableBackgroundBlur(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setEnableBackgroundBlur(enabled) }
+    }
+
+    fun setDrawerBlurRadiusPx(radiusPx: Int) {
+        viewModelScope.launch { preferencesDataStore.setDrawerBlurRadiusPx(radiusPx) }
+    }
+
+    fun setDrawerSheetOpacity(opacity: Float) {
+        viewModelScope.launch { preferencesDataStore.setDrawerSheetOpacity(opacity) }
+    }
+
+    fun setShowDrawerSearchBar(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowDrawerSearchBar(show) }
+    }
+
+    fun setShowSuggestedApps(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowSuggestedApps(show) }
+    }
+
+    fun setDrawerGridColumns(columns: Int) {
+        viewModelScope.launch { preferencesDataStore.setDrawerGridColumns(columns) }
+    }
+
+    fun setHideAppLabels(hide: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHideAppLabels(hide) }
+    }
+
+    fun setDockIconCount(count: Int) {
+        viewModelScope.launch { preferencesDataStore.setDockIconCount(count) }
+    }
+
+    fun setShowDock(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowDock(show) }
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHapticFeedbackEnabled(enabled) }
+    }
+
+    fun setStatusBarIconTint(tint: String) {
+        viewModelScope.launch { preferencesDataStore.setStatusBarIconTint(tint) }
+    }
+
+    fun setShowDockBackground(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowDockBackground(show) }
+    }
+
+    fun setDockBackgroundOpacity(opacity: Float) {
+        viewModelScope.launch { preferencesDataStore.setDockBackgroundOpacity(opacity) }
+    }
+
+    fun setSearchPillShortcut(shortcut: SearchPillShortcut) {
+        viewModelScope.launch { preferencesDataStore.setSearchPillShortcut(shortcut) }
+    }
+
+    fun setShowAtAGlance(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowAtAGlance(show) }
+    }
+
+    fun setHideHomeAppLabels(hide: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHideHomeAppLabels(hide) }
+    }
+
+    fun setHomeGridColumns(columns: Int) {
+        viewModelScope.launch { preferencesDataStore.setHomeGridColumns(columns) }
+    }
+
+    fun setIconSizeScale(scale: Float) {
+        viewModelScope.launch { preferencesDataStore.setIconSizeScale(scale) }
+    }
+
+    fun setLabelFontScale(scale: Float) {
+        viewModelScope.launch { preferencesDataStore.setLabelFontScale(scale) }
+    }
+
+    fun setLockDesktopLayout(lock: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setLockDesktopLayout(lock) }
+    }
+
+    fun setFolderShape(shape: String) {
+        viewModelScope.launch { preferencesDataStore.setFolderShape(shape) }
+    }
+
+    fun setFolderInnerGrid(grid: String) {
+        viewModelScope.launch { preferencesDataStore.setFolderInnerGrid(grid) }
+    }
+
+    fun setFolderBlurEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setFolderBlurEnabled(enabled) }
+    }
+
+    fun setDefaultCoverModeHint(hint: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDefaultCoverModeHint(hint) }
+    }
+
+    private fun filterApps(allApps: List<AppInfo>, rawQuery: String): List<AppInfo> {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return allApps
+
+        val lowerQuery = query.lowercase()
+        val prefixMatches = mutableListOf<AppInfo>()
+        val substringMatches = mutableListOf<AppInfo>()
+        val packageMatches = mutableListOf<AppInfo>()
+
+        for (app in allApps) {
+            val lowerLabel = app.label.lowercase()
+            when {
+                lowerLabel.startsWith(lowerQuery) -> prefixMatches.add(app)
+                lowerLabel.contains(lowerQuery) -> substringMatches.add(app)
+                app.packageName.lowercase().contains(lowerQuery) -> packageMatches.add(app)
+            }
+        }
+
+        return prefixMatches + substringMatches + packageMatches
+    }
+
+    private fun computeSuggestedApps(
+        allApps: List<AppInfo>,
+        launchStats: Map<String, AppLaunchStat>,
+        dockApps: List<AppInfo>,
+        limit: Int
+    ): List<AppInfo> {
+        if (allApps.isEmpty()) return emptyList()
+
+        val selected = LinkedHashMap<String, AppInfo>()
+
+        val rankedByUsage = allApps
+            .mapNotNull { app ->
+                val stat = launchStats[app.statsKey] ?: return@mapNotNull null
+                if (stat.count <= 0) return@mapNotNull null
+                app to stat
+            }
+            .sortedWith(
+                compareByDescending<Pair<AppInfo, AppLaunchStat>> { it.second.count }
+                    .thenByDescending { it.second.lastLaunchedAtMs }
+            )
+
+        for ((app, _) in rankedByUsage) {
+            if (selected.size >= limit) break
+            selected[app.componentKey] = app
+        }
+
+        if (selected.size < limit) {
+            for (app in dockApps) {
+                if (selected.size >= limit) break
+                if (app.componentKey !in selected) {
+                    selected[app.componentKey] = app
+                }
+            }
+        }
+        if (selected.size < limit) {
+            for (app in allApps) {
+                if (selected.size >= limit) break
+                if (app.componentKey !in selected) {
+                    selected[app.componentKey] = app
+                }
+            }
+        }
+
+        return selected.values.toList()
+    }
+
+    companion object {
+        private const val STOP_TIMEOUT_MS = 5_000L
+
+        fun factory(appContainer: AppContainer): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(LauncherViewModel::class.java)) {
+                        "Unknown ViewModel class: ${modelClass.name}"
+                    }
+                    return LauncherViewModel(
+                        appRepository = appContainer.appRepository,
+                        preferencesDataStore = appContainer.preferencesDataStore,
+                        workspaceItemDao = appContainer.workspaceItemDao
+                    ) as T
+                }
+            }
+    }
+}

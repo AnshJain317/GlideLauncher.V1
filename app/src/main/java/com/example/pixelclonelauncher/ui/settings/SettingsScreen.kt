@@ -1,0 +1,1103 @@
+package com.example.pixelclonelauncher.ui.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.SearchPillShortcut
+import kotlin.math.roundToInt
+
+/**
+ * Searchable Lawnchair-style Material 3 Expressive Settings Hub.
+ * Includes direct 0%–100% opacity controls, Blur Intensity (0–150 px), Live Glass Preview,
+ * and optional Dock background controls backed by DataStore.
+ */
+@Composable
+    fun SettingsScreen(
+        settings: LauncherSettings,
+        isSystemBlurSupported: Boolean,
+        onBack: () -> Unit,
+        onSetEnableBlur: (Boolean) -> Unit,
+        onSetDrawerBlurRadiusPx: (Int) -> Unit,
+        onSetDrawerOpacity: (Float) -> Unit,
+        onSetShowDrawerSearchBar: (Boolean) -> Unit,
+        onSetShowSuggestedApps: (Boolean) -> Unit,
+        onSetDrawerGridColumns: (Int) -> Unit,
+        onSetHideDrawerLabels: (Boolean) -> Unit,
+        onSetShowDock: (Boolean) -> Unit,
+        onSetDockIconCount: (Int) -> Unit,
+        onSetShowDockBackground: (Boolean) -> Unit,
+        onSetDockBackgroundOpacity: (Float) -> Unit,
+        onSetSearchPillShortcut: (SearchPillShortcut) -> Unit,
+        onSetShowAtAGlance: (Boolean) -> Unit,
+        onSetHideHomeLabels: (Boolean) -> Unit,
+        onSetHomeGridColumns: (Int) -> Unit,
+        onSetIconSizeScale: (Float) -> Unit,
+        onSetLabelFontScale: (Float) -> Unit,
+        onSetLockDesktopLayout: (Boolean) -> Unit,
+        onSetFolderShape: (String) -> Unit,
+        onSetFolderInnerGrid: (String) -> Unit,
+        onSetFolderBlurEnabled: (Boolean) -> Unit,
+        onSetHapticFeedbackEnabled: (Boolean) -> Unit,
+        onSetStatusBarIconTint: (String) -> Unit,
+        modifier: Modifier = Modifier
+    ) {
+    var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showShortcutDialog by remember { mutableStateOf(false) }
+    var showFolderShapeDialog by remember { mutableStateOf(false) }
+
+    val bottomInsetDp = with(LocalDensity.current) {
+        WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp()
+    }
+
+    val handleBack: () -> Unit = {
+        when {
+            selectedCategory != null -> selectedCategory = null
+            searchQuery.isNotEmpty() -> searchQuery = ""
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = true, onBack = handleBack)
+
+    val actions = remember(
+        onSetEnableBlur,
+        onSetDrawerBlurRadiusPx,
+        onSetDrawerOpacity,
+        onSetShowDrawerSearchBar,
+        onSetShowSuggestedApps,
+        onSetDrawerGridColumns,
+        onSetHideDrawerLabels,
+        onSetShowDock,
+        onSetDockIconCount,
+        onSetShowDockBackground,
+        onSetDockBackgroundOpacity,
+        onSetShowAtAGlance,
+        onSetHideHomeLabels,
+        onSetHomeGridColumns,
+        onSetIconSizeScale,
+        onSetLabelFontScale,
+        onSetLockDesktopLayout,
+        onSetFolderShape,
+        onSetFolderInnerGrid,
+        onSetFolderBlurEnabled,
+        onSetHapticFeedbackEnabled,
+        onSetStatusBarIconTint
+    ) {
+        SettingsActions(
+            onSetEnableBlur = onSetEnableBlur,
+            onSetDrawerBlurRadiusPx = onSetDrawerBlurRadiusPx,
+            onSetDrawerOpacity = onSetDrawerOpacity,
+            onSetShowDrawerSearchBar = onSetShowDrawerSearchBar,
+            onSetShowSuggestedApps = onSetShowSuggestedApps,
+            onSetDrawerGridColumns = onSetDrawerGridColumns,
+            onSetHideDrawerLabels = onSetHideDrawerLabels,
+            onSetShowDock = onSetShowDock,
+            onSetDockIconCount = onSetDockIconCount,
+            onSetShowDockBackground = onSetShowDockBackground,
+            onSetDockBackgroundOpacity = onSetDockBackgroundOpacity,
+            onOpenShortcutPicker = { showShortcutDialog = true },
+            onOpenFolderShapePicker = { showFolderShapeDialog = true },
+            onSetShowAtAGlance = onSetShowAtAGlance,
+            onSetHideHomeLabels = onSetHideHomeLabels,
+            onSetHomeGridColumns = onSetHomeGridColumns,
+            onSetIconSizeScale = onSetIconSizeScale,
+            onSetLabelFontScale = onSetLabelFontScale,
+            onSetLockDesktopLayout = onSetLockDesktopLayout,
+            onSetFolderShape = onSetFolderShape,
+            onSetFolderInnerGrid = onSetFolderInnerGrid,
+            onSetFolderBlurEnabled = onSetFolderBlurEnabled,
+            onSetHapticFeedbackEnabled = onSetHapticFeedbackEnabled,
+            onSetStatusBarIconTint = onSetStatusBarIconTint
+        )
+    }
+
+    val allSearchEntries = remember { buildSearchEntries() }
+    val matchingEntries = remember(searchQuery, allSearchEntries) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            emptyList()
+        } else {
+            allSearchEntries.filter { entry ->
+                entry.title.lowercase().contains(q) ||
+                    entry.subtitle.lowercase().contains(q) ||
+                    entry.category.title.lowercase().contains(q) ||
+                    entry.keywords.contains(q)
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding)
+                .statusBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = handleBack) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_back),
+                        contentDescription = stringResource(R.string.settings_back_cd),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = selectedCategory?.title ?: stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            if (selectedCategory == null) {
+                SettingsSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onClearClick = { searchQuery = "" },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            AnimatedContent(
+                targetState = selectedCategory,
+                transitionSpec = {
+                    if (targetState != null) {
+                        (slideInHorizontally(tween(220)) { it / 5 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(120)))
+                    } else {
+                        (slideInHorizontally(tween(220)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(tween(180)) { it / 5 } + fadeOut(tween(120)))
+                    }
+                },
+                label = "settingsCategoryTransition",
+                modifier = Modifier
+                    .weight(1f)
+                    .background(MaterialTheme.colorScheme.background)
+            ) { category ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    if (category == null) {
+                        if (searchQuery.isNotBlank()) {
+                            SettingsSearchResults(
+                                query = searchQuery,
+                                entries = matchingEntries,
+                                settings = settings,
+                                isSystemBlurSupported = isSystemBlurSupported,
+                                actions = actions,
+                                bottomPadding = bottomInsetDp
+                            )
+                        } else {
+                            SettingsHubList(
+                                onCategoryClick = { selectedCategory = it },
+                                bottomPadding = bottomInsetDp
+                            )
+                        }
+                    } else {
+                        SettingsCategoryDetail(
+                            category = category,
+                            settings = settings,
+                            isSystemBlurSupported = isSystemBlurSupported,
+                            actions = actions,
+                            bottomPadding = bottomInsetDp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showShortcutDialog) {
+        SearchPillShortcutDialog(
+            selected = settings.searchPillShortcut,
+            onSelect = onSetSearchPillShortcut,
+            onDismiss = { showShortcutDialog = false }
+        )
+    }
+
+    if (showFolderShapeDialog) {
+        FolderShapeDialog(
+            selectedShape = settings.folderShape,
+            onSelectShape = onSetFolderShape,
+            onDismiss = { showFolderShapeDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClearClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_search),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_search_hint),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = onClearClick,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.clear_search_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHubList(
+    onCategoryClick: (SettingsCategory) -> Unit,
+    bottomPadding: androidx.compose.ui.unit.Dp
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 10.dp,
+            bottom = 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+    ) {
+        items(SettingsCategory.entries, key = { it.name }) { category ->
+            SettingsCategoryCard(
+                category = category,
+                onClick = { onCategoryClick(category) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSearchResults(
+    query: String,
+    entries: List<SearchableSettingEntry>,
+    settings: LauncherSettings,
+    isSystemBlurSupported: Boolean,
+    actions: SettingsActions,
+    bottomPadding: androidx.compose.ui.unit.Dp
+) {
+    if (entries.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp, vertical = 48.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Text(
+                text = stringResource(R.string.settings_no_results, query.trim()),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
+    val grouped = entries.groupBy { it.category }
+
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 6.dp,
+            bottom = 16.dp
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+    ) {
+        grouped.forEach { (category, groupEntries) ->
+            item(key = "header_${category.name}") {
+                SettingsSectionHeader(title = category.title)
+            }
+            item(key = "group_${category.name}") {
+                SettingsCardGroup {
+                    groupEntries.forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            SettingRowDivider()
+                        }
+                        RenderSettingEntry(entry.id, settings, isSystemBlurSupported, actions)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCategoryDetail(
+    category: SettingsCategory,
+    settings: LauncherSettings,
+    isSystemBlurSupported: Boolean,
+    actions: SettingsActions,
+    bottomPadding: androidx.compose.ui.unit.Dp
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = 16.dp
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+    ) {
+        when (category) {
+            SettingsCategory.GENERAL_THEMING -> {
+                item { SettingsSectionHeader("System & Feedback") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.HAPTIC_FEEDBACK, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.STATUS_BAR_TINT, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Upcoming Customization") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Accent color source", "Dynamic / Wallpaper / Custom", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Icon pack", "Load third-party icon packs", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Themed monochrome icons", "Off / Home only / Home + Drawer", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Icon & folder shapes", "20+ adaptive shapes", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Typography & font scale", "Coming in next milestone", "M5")
+                    }
+                }
+            }
+
+            SettingsCategory.HOME_SCREEN -> {
+                item { SettingsSectionHeader("Layout") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.HOME_GRID, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SHOW_AT_A_GLANCE, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.HIDE_HOME_LABELS, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Icons & Scaling") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.ICON_SIZE_SCALE, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.LABEL_FONT_SCALE, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Advanced") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.LOCK_DESKTOP, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("At a Glance (Upcoming)") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("At a Glance weather & calendar", "Open-Meteo + next event", "M3")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Live Delivery & Maps", "Notification listeners", "M3")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Hydration Reminder", "Daily custom target", "M3")
+                    }
+                }
+            }
+
+            SettingsCategory.DOCK -> {
+                item { SettingsSectionHeader("Dock & Search Pill") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.SHOW_DOCK, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.DOCK_ICON_COUNT, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SHOW_DOCK_BACKGROUND, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.DOCK_BACKGROUND_OPACITY, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SEARCH_PILL_SHORTCUT, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Upcoming") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Swipeable dock pages", "Multiple dock rows", "M3")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Search bar provider", "Custom search engine", "M3")
+                    }
+                }
+            }
+
+            SettingsCategory.APP_DRAWER -> {
+                item {
+                    LiveGlassPreviewCard(
+                        blurEnabled = settings.enableBackgroundBlur,
+                        blurRadiusPx = settings.drawerBlurRadiusPx,
+                        sheetOpacity = settings.drawerSheetOpacity,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                    )
+                }
+                item { SettingsSectionHeader("Background & Glass") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.SHEET_OPACITY, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.ENABLE_BLUR, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.BLUR_INTENSITY, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Layout & Content") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.SHOW_DRAWER_SEARCH, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SHOW_SUGGESTED_APPS, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.DRAWER_COLUMNS, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.HIDE_DRAWER_LABELS, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Upcoming") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Optional A–Z section headers", "Continuous grid is default", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Hidden apps", "Hide selected apps from drawer", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("App drawer folders", "Group apps inside drawer", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Auto-open keyboard", "Focus search on swipe-up", "M3")
+                    }
+                }
+            }
+
+            SettingsCategory.FOLDERS -> {
+                item { SettingsSectionHeader("Folder Appearance") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.FOLDER_SHAPE, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.FOLDER_INNER_GRID, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.FOLDER_BLUR, settings, isSystemBlurSupported, actions)
+                    }
+                }
+            }
+
+            SettingsCategory.WIDGETS -> {
+                item { SettingsSectionHeader("Planned for Milestone 4") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Widget corner radius", "0–40dp global rounding slider", "M4")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Widget padding", "Compact or spacious margins", "M4")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Force resize widgets", "Override provider min bounds", "M4")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Widget overlap", "Allow layered widget placements", "M4")
+                    }
+                }
+            }
+
+            SettingsCategory.GESTURES -> {
+                item { SettingsSectionHeader("Planned for Milestone 3") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Swipe down on Home", "Notifications shade or search", "M3")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Double-tap to lock", "Coming in next milestone", "M3")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Swipe up action", "App drawer or instant search", "M3")
+                    }
+                }
+            }
+
+            SettingsCategory.BACKUP_RESTORE -> {
+                item { SettingsSectionHeader("Planned for Milestone 5") }
+                item {
+                    SettingsCardGroup {
+                        SettingsPlaceholderRow("Export JSON backup", "Save workspace layout & settings", "M5")
+                        SettingRowDivider()
+                        SettingsPlaceholderRow("Import JSON backup", "Restore from previous backup file", "M5")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRowDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+}
+
+@Composable
+private fun RenderSettingEntry(
+    id: SettingId,
+    settings: LauncherSettings,
+    isSystemBlurSupported: Boolean,
+    actions: SettingsActions
+) {
+    when (id) {
+        SettingId.ENABLE_BLUR -> SettingsSwitchRow(
+            title = "Enable Background Blur",
+            subtitle = if (isSystemBlurSupported) {
+                "Blur live wallpaper behind the frosted App Drawer"
+            } else {
+                "Device blur disabled; using translucent tint fallback"
+            },
+            checked = settings.enableBackgroundBlur,
+            onCheckedChange = actions.onSetEnableBlur
+        )
+
+        SettingId.BLUR_INTENSITY -> SettingsSliderRow(
+            title = "Blur Intensity",
+            subtitle = "Cross-window wallpaper blur strength behind the drawer",
+            value = settings.drawerBlurRadiusPx.toFloat(),
+            valueRange = LauncherPreferencesDataStore.MIN_BLUR_RADIUS_PX.toFloat()..LauncherPreferencesDataStore.MAX_BLUR_RADIUS_PX.toFloat(),
+            onValueChange = { actions.onSetDrawerBlurRadiusPx(it.roundToInt()) },
+            enabled = settings.enableBackgroundBlur,
+            valueLabel = "${settings.drawerBlurRadiusPx} px"
+        )
+
+        SettingId.SHEET_OPACITY -> SettingsSliderRow(
+            title = "Background Opacity",
+            subtitle = "Direct 0%–100% App Drawer tint (auto white labels below 35%)",
+            value = settings.drawerSheetOpacity,
+            valueRange = LauncherPreferencesDataStore.MIN_OPACITY..LauncherPreferencesDataStore.MAX_OPACITY,
+            onValueChange = actions.onSetDrawerOpacity,
+            onReset = { actions.onSetDrawerOpacity(LauncherPreferencesDataStore.DEFAULT_DRAWER_OPACITY) }
+        )
+
+        SettingId.SHOW_DRAWER_SEARCH -> SettingsSwitchRow(
+            title = "Show search bar",
+            subtitle = "Display the Pixel search pill at top of App Drawer",
+            checked = settings.showDrawerSearchBar,
+            onCheckedChange = actions.onSetShowDrawerSearchBar
+        )
+
+        SettingId.SHOW_SUGGESTED_APPS -> SettingsSwitchRow(
+            title = "Show suggested apps row",
+            subtitle = "Display recent & frequent apps directly beneath search",
+            checked = settings.showSuggestedApps,
+            onCheckedChange = actions.onSetShowSuggestedApps
+        )
+
+        SettingId.DRAWER_COLUMNS -> SettingsSegmentedRow(
+            title = "Drawer grid columns",
+            subtitle = "Matches suggested row column count",
+            options = listOf(4, 5),
+            selectedOption = settings.drawerGridColumns,
+            onOptionSelected = actions.onSetDrawerGridColumns
+        )
+
+        SettingId.HIDE_DRAWER_LABELS -> SettingsSwitchRow(
+            title = "Hide app labels in drawer",
+            subtitle = "Show clean icon-only tiles in the App Drawer",
+            checked = settings.hideAppLabels,
+            onCheckedChange = actions.onSetHideDrawerLabels
+        )
+
+        SettingId.SHOW_DOCK -> SettingsSwitchRow(
+            title = "Show dock",
+            subtitle = "Display pinned bottom dock icons on Home",
+            checked = settings.showDock,
+            onCheckedChange = actions.onSetShowDock
+        )
+        SettingId.DOCK_ICON_COUNT -> SettingsSegmentedRow(
+            title = "Dock icon count",
+            subtitle = "Pinned icons above the bottom search pill",
+            options = listOf(4, 5, 6),
+            selectedOption = settings.dockIconCount,
+            onOptionSelected = actions.onSetDockIconCount
+        )
+
+        SettingId.SHOW_DOCK_BACKGROUND -> SettingsSwitchRow(
+            title = "Show Dock Background",
+            subtitle = "Add a tinted frosted backdrop behind pinned dock icons",
+            checked = settings.showDockBackground,
+            onCheckedChange = actions.onSetShowDockBackground
+        )
+
+        SettingId.DOCK_BACKGROUND_OPACITY -> SettingsSliderRow(
+            title = "Dock Background Opacity",
+            subtitle = "Control dock backdrop tint from 0% to 100%",
+            value = settings.dockBackgroundOpacity,
+            valueRange = LauncherPreferencesDataStore.MIN_OPACITY..LauncherPreferencesDataStore.MAX_OPACITY,
+            onValueChange = actions.onSetDockBackgroundOpacity,
+            enabled = settings.showDockBackground
+        )
+
+        SettingId.SEARCH_PILL_SHORTCUT -> SettingsChoiceRow(
+            title = "Search pill 3rd shortcut",
+            currentValue = settings.searchPillShortcut.displayName(),
+            onClick = actions.onOpenShortcutPicker
+        )
+
+        SettingId.SHOW_AT_A_GLANCE -> SettingsSwitchRow(
+            title = "Show At a Glance header",
+            subtitle = "Display top date header on the Home screen",
+            checked = settings.showAtAGlance,
+            onCheckedChange = actions.onSetShowAtAGlance
+        )
+
+        SettingId.HIDE_HOME_LABELS -> SettingsSwitchRow(
+            title = "Hide app labels on home",
+            subtitle = "Show clean icon-only tiles on Home workspace",
+            checked = settings.hideHomeAppLabels,
+            onCheckedChange = actions.onSetHideHomeLabels
+        )
+
+        SettingId.HOME_GRID -> SettingsSegmentedRow(
+            title = "Home grid layout",
+            subtitle = "Columns x Rows for workspace",
+            options = listOf(4, 5),
+            selectedOption = settings.homeGridColumns,
+            onOptionSelected = actions.onSetHomeGridColumns
+        )
+        SettingId.ICON_SIZE_SCALE -> SettingsSliderRow(
+            title = "Icon size scale",
+            subtitle = "Adjust desktop icon sizing",
+            value = settings.iconSizeScale,
+            valueRange = 0.8f..1.25f,
+            onValueChange = actions.onSetIconSizeScale,
+            valueLabel = "${(settings.iconSizeScale * 100f).roundToInt()}%",
+            onReset = { actions.onSetIconSizeScale(1.0f) }
+        )
+        SettingId.LABEL_FONT_SCALE -> SettingsSliderRow(
+            title = "Label font scale",
+            subtitle = "Adjust desktop label text sizing",
+            value = settings.labelFontScale,
+            valueRange = 0.8f..1.2f,
+            onValueChange = actions.onSetLabelFontScale,
+            valueLabel = "${(settings.labelFontScale * 100f).roundToInt()}%",
+            onReset = { actions.onSetLabelFontScale(1.0f) }
+        )
+        SettingId.LOCK_DESKTOP -> SettingsSwitchRow(
+            title = "Lock desktop layout",
+            subtitle = "Prevent accidental dragging and removal",
+            checked = settings.lockDesktopLayout,
+            onCheckedChange = actions.onSetLockDesktopLayout
+        )
+        SettingId.FOLDER_SHAPE -> SettingsChoiceRow(
+            title = "Folder shape",
+            currentValue = settings.folderShape,
+            onClick = actions.onOpenFolderShapePicker
+        )
+        SettingId.FOLDER_INNER_GRID -> SettingsSegmentedRow(
+            title = "Inner folder grid",
+            subtitle = "Icons per row inside folders",
+            options = listOf(3, 4),
+            selectedOption = if (settings.folderInnerGrid == "3x3") 3 else 4,
+            onOptionSelected = { actions.onSetFolderInnerGrid(if (it == 3) "3x3" else "4x4") }
+        )
+        SettingId.FOLDER_BLUR -> SettingsSwitchRow(
+            title = "Blurred folder container",
+            subtitle = "Translucent frosted Material 3 popup background",
+            checked = settings.folderBlurEnabled,
+            onCheckedChange = actions.onSetFolderBlurEnabled
+        )
+        SettingId.HAPTIC_FEEDBACK -> SettingsSwitchRow(
+            title = "Haptic feedback",
+            subtitle = "Vibration feedback on long-press, drag pickup, and drop",
+            checked = settings.hapticFeedbackEnabled,
+            onCheckedChange = actions.onSetHapticFeedbackEnabled
+        )
+        SettingId.STATUS_BAR_TINT -> SettingsChoiceRow(
+            title = "Status bar icons",
+            currentValue = settings.statusBarIconTint,
+            onClick = {
+                val next = when (settings.statusBarIconTint) {
+                    "Auto" -> "Light"
+                    "Light" -> "Dark"
+                    else -> "Auto"
+                }
+                actions.onSetStatusBarIconTint(next)
+            }
+        )
+
+        SettingId.PLACEHOLDER_WIDGETS -> SettingsPlaceholderRow("Widget corner radius & padding", "Coming in next milestone", "M4")
+        SettingId.PLACEHOLDER_GESTURES -> SettingsPlaceholderRow("Home swipe gestures", "Coming in next milestone", "M3")
+        SettingId.PLACEHOLDER_BACKUP -> SettingsPlaceholderRow("Export & import JSON backup", "Coming in next milestone", "M5")
+        SettingId.PLACEHOLDER_ICON_PACKS -> SettingsPlaceholderRow("Icon packs & themed icons", "Coming in next milestone", "M5")
+    }
+}
+
+private data class SettingsActions(
+    val onSetEnableBlur: (Boolean) -> Unit,
+    val onSetDrawerBlurRadiusPx: (Int) -> Unit,
+    val onSetDrawerOpacity: (Float) -> Unit,
+    val onSetShowDrawerSearchBar: (Boolean) -> Unit,
+    val onSetShowSuggestedApps: (Boolean) -> Unit,
+    val onSetDrawerGridColumns: (Int) -> Unit,
+    val onSetHideDrawerLabels: (Boolean) -> Unit,
+    val onSetShowDock: (Boolean) -> Unit,
+    val onSetDockIconCount: (Int) -> Unit,
+    val onSetShowDockBackground: (Boolean) -> Unit,
+    val onSetDockBackgroundOpacity: (Float) -> Unit,
+    val onOpenShortcutPicker: () -> Unit,
+    val onOpenFolderShapePicker: () -> Unit,
+    val onSetShowAtAGlance: (Boolean) -> Unit,
+    val onSetHideHomeLabels: (Boolean) -> Unit,
+    val onSetHomeGridColumns: (Int) -> Unit,
+    val onSetIconSizeScale: (Float) -> Unit,
+    val onSetLabelFontScale: (Float) -> Unit,
+    val onSetLockDesktopLayout: (Boolean) -> Unit,
+    val onSetFolderShape: (String) -> Unit,
+    val onSetFolderInnerGrid: (String) -> Unit,
+    val onSetFolderBlurEnabled: (Boolean) -> Unit,
+    val onSetHapticFeedbackEnabled: (Boolean) -> Unit,
+    val onSetStatusBarIconTint: (String) -> Unit
+)
+
+private enum class SettingId {
+    ENABLE_BLUR,
+    BLUR_INTENSITY,
+    SHEET_OPACITY,
+    SHOW_DRAWER_SEARCH,
+    SHOW_SUGGESTED_APPS,
+    DRAWER_COLUMNS,
+    HIDE_DRAWER_LABELS,
+    SHOW_DOCK,
+    DOCK_ICON_COUNT,
+    SHOW_DOCK_BACKGROUND,
+    DOCK_BACKGROUND_OPACITY,
+    SEARCH_PILL_SHORTCUT,
+    SHOW_AT_A_GLANCE,
+    HIDE_HOME_LABELS,
+    HOME_GRID,
+    ICON_SIZE_SCALE,
+    LABEL_FONT_SCALE,
+    LOCK_DESKTOP,
+    FOLDER_SHAPE,
+    FOLDER_INNER_GRID,
+    FOLDER_BLUR,
+    HAPTIC_FEEDBACK,
+    STATUS_BAR_TINT,
+    PLACEHOLDER_WIDGETS,
+    PLACEHOLDER_GESTURES,
+    PLACEHOLDER_BACKUP,
+    PLACEHOLDER_ICON_PACKS
+}
+
+private data class SearchableSettingEntry(
+    val id: SettingId,
+    val category: SettingsCategory,
+    val title: String,
+    val subtitle: String,
+    val keywords: String
+)
+
+private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
+    SearchableSettingEntry(
+        SettingId.SHEET_OPACITY,
+        SettingsCategory.APP_DRAWER,
+        "Background Opacity",
+        "Direct 0%–100% App Drawer tint",
+        "opacity alpha transparent background sheet tint reset"
+    ),
+    SearchableSettingEntry(
+        SettingId.ENABLE_BLUR,
+        SettingsCategory.APP_DRAWER,
+        "Enable Background Blur",
+        "Blur live wallpaper behind the frosted App Drawer",
+        "blur frost wallpaper glass theme transparency"
+    ),
+    SearchableSettingEntry(
+        SettingId.BLUR_INTENSITY,
+        SettingsCategory.APP_DRAWER,
+        "Blur Intensity",
+        "Cross-window wallpaper blur strength (0–150 px)",
+        "blur intensity radius px strength frosted"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_DRAWER_SEARCH,
+        SettingsCategory.APP_DRAWER,
+        "Show search bar",
+        "Display the Pixel search pill at top of App Drawer",
+        "search bar pill drawer google"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_SUGGESTED_APPS,
+        SettingsCategory.APP_DRAWER,
+        "Show suggested apps row",
+        "Display recent & frequent apps directly beneath search",
+        "suggested recent row top apps"
+    ),
+    SearchableSettingEntry(
+        SettingId.DRAWER_COLUMNS,
+        SettingsCategory.APP_DRAWER,
+        "Drawer grid columns",
+        "4 or 5 columns matching suggested row",
+        "columns grid size density 4 5"
+    ),
+    SearchableSettingEntry(
+        SettingId.HIDE_DRAWER_LABELS,
+        SettingsCategory.APP_DRAWER,
+        "Hide app labels in drawer",
+        "Icon-only tiles in App Drawer",
+        "hide label text name icon only"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_DOCK,
+        SettingsCategory.DOCK,
+        "Show dock",
+        "Display pinned bottom dock icons on Home",
+        "dock show hide toggle bottom"
+    ),
+    SearchableSettingEntry(
+        SettingId.DOCK_ICON_COUNT,
+        SettingsCategory.DOCK,
+        "Dock icon count",
+        "Pinned icons above bottom search pill",
+        "dock count slots 4 5 6 icons"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_DOCK_BACKGROUND,
+        SettingsCategory.DOCK,
+        "Show Dock Background",
+        "Add a tinted frosted backdrop behind pinned dock icons",
+        "dock background pill tint frost backdrop"
+    ),
+    SearchableSettingEntry(
+        SettingId.DOCK_BACKGROUND_OPACITY,
+        SettingsCategory.DOCK,
+        "Dock Background Opacity",
+        "Control dock backdrop tint from 0% to 100%",
+        "dock opacity alpha transparent background"
+    ),
+    SearchableSettingEntry(
+        SettingId.SEARCH_PILL_SHORTCUT,
+        SettingsCategory.DOCK,
+        "Search pill 3rd shortcut",
+        "Gemini, Translate, Song Search, Weather, Dictionary",
+        "shortcut gemini translate song weather dictionary pill search"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_AT_A_GLANCE,
+        SettingsCategory.HOME_SCREEN,
+        "Show At a Glance header",
+        "Display top date header on the Home screen",
+        "at a glance date clock header home"
+    ),
+    SearchableSettingEntry(
+        SettingId.HIDE_HOME_LABELS,
+        SettingsCategory.HOME_SCREEN,
+        "Hide app labels on home",
+        "Applies to Home workspace icons",
+        "hide home labels text icons"
+    ),
+    SearchableSettingEntry(
+        SettingId.HOME_GRID,
+        SettingsCategory.HOME_SCREEN,
+        "Home grid layout",
+        "Columns for workspace grid",
+        "home grid columns 4 5"
+    ),
+    SearchableSettingEntry(
+        SettingId.ICON_SIZE_SCALE,
+        SettingsCategory.HOME_SCREEN,
+        "Icon size scale",
+        "Adjust desktop icon sizing",
+        "icon size scale"
+    ),
+    SearchableSettingEntry(
+        SettingId.LABEL_FONT_SCALE,
+        SettingsCategory.HOME_SCREEN,
+        "Label font scale",
+        "Adjust desktop label text sizing",
+        "label font text scale"
+    ),
+    SearchableSettingEntry(
+        SettingId.LOCK_DESKTOP,
+        SettingsCategory.HOME_SCREEN,
+        "Lock desktop layout",
+        "Prevent accidental dragging and removal",
+        "lock desktop layout drag"
+    ),
+    SearchableSettingEntry(
+        SettingId.HAPTIC_FEEDBACK,
+        SettingsCategory.GENERAL_THEMING,
+        "Haptic feedback",
+        "Vibration feedback on long-press, drag pickup, and drop",
+        "haptic vibration feedback touch"
+    ),
+    SearchableSettingEntry(
+        SettingId.STATUS_BAR_TINT,
+        SettingsCategory.GENERAL_THEMING,
+        "Status bar icons",
+        "Auto / Light / Dark icon tint",
+        "status bar icons tint auto light dark"
+    ),
+    SearchableSettingEntry(
+        SettingId.PLACEHOLDER_ICON_PACKS,
+        SettingsCategory.GENERAL_THEMING,
+        "Icon packs & themed icons",
+        "Accent color, monochrome icons & shapes",
+        "icon pack theme color shape monochrome"
+    ),
+    SearchableSettingEntry(
+        SettingId.FOLDER_SHAPE,
+        SettingsCategory.FOLDERS,
+        "Folder shape",
+        "Circle, squircle, teardrop & more",
+        "folder shape"
+    ),
+    SearchableSettingEntry(
+        SettingId.FOLDER_INNER_GRID,
+        SettingsCategory.FOLDERS,
+        "Inner folder grid size",
+        "3x3, 4x4, or adaptive",
+        "folder grid"
+    ),
+    SearchableSettingEntry(
+        SettingId.FOLDER_BLUR,
+        SettingsCategory.FOLDERS,
+        "Blurred folder container",
+        "Frosted Material 3 popup",
+        "folder blur"
+    ),
+    SearchableSettingEntry(
+        SettingId.PLACEHOLDER_WIDGETS,
+        SettingsCategory.WIDGETS,
+        "Widget corner radius & padding",
+        "Resize & overlap controls",
+        "widget picker radius padding resize"
+    ),
+    SearchableSettingEntry(
+        SettingId.PLACEHOLDER_GESTURES,
+        SettingsCategory.GESTURES,
+        "Home swipe gestures",
+        "Double tap lock & per-icon actions",
+        "gesture swipe double tap lock customize"
+    ),
+    SearchableSettingEntry(
+        SettingId.PLACEHOLDER_BACKUP,
+        SettingsCategory.BACKUP_RESTORE,
+        "Export & import JSON backup",
+        "Save and restore layout",
+        "backup restore export import json"
+    )
+)
