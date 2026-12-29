@@ -702,7 +702,12 @@ private fun loadAllWidgetGroups(
 
     for ((pkg, pkgProviders) in grouped) {
         val appInfo = runCatching {
-            pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkg, 0)
+            }
         }.getOrNull()
         val appLabel = runCatching {
             if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else pkg

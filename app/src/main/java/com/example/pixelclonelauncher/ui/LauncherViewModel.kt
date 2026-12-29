@@ -677,7 +677,7 @@ class LauncherViewModel(
                 val allItems = workspaceItemDao.getAllItemsOnce()
                 val targetPage = page.coerceAtLeast(0)
                 val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
-                val appKey = "${app.packageName}::${app.activityName}"
+                val appKey = "${app.packageName}::${app.activityName}::"
 
                 val existingItem = if (container == ContainerType.WORKSPACE) {
                     WorkspaceGridOccupancy.itemOccupyingCell(
