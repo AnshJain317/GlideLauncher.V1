@@ -33,9 +33,10 @@ class LauncherNotificationListenerService : NotificationListenerService() {
     private var trackedController: MediaController? = null
 
     private val deliveryKeywords = listOf(
-        "order", "arriving", "picked up", "on the way", "preparing",
-        "delivery", "driver", "eta", "min", "out for delivery", "drop",
-        "packed", "dispatched", "reaching"
+        "arriving in", "picked up", "on the way", "out for delivery",
+        "preparing your order", "order is being prepared", "being prepared",
+        "order is ready", "order confirmed", "order placed", "packed your order",
+        "dispatched", "driver is", "delivery partner", "reaching in", "en route"
     )
     private val etaRegex = Regex(
         """(?i)(arriving in\s+\d+\s*(?:mins?|minutes?|hr|hrs)|\b\d+\s*(?:mins?|minutes?)\b|\b\d+\s*hr(?:\s*\d+\s*min)?\b)"""
@@ -97,19 +98,23 @@ class LauncherNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         // Re-scan immediately and exclude the removed key in case activeNotifications hasn't dropped it yet.
-        scanAllActiveNotifications(excludedKey = sbn?.key)
-        refreshActiveMediaSessions()
+        val removedKey = sbn?.key
+        scanAllActiveNotifications(excludedKey = removedKey)
+        refreshActiveMediaSessions(excludedKey = removedKey)
     }
 
-    private fun refreshActiveMediaSessions() {
+    private fun refreshActiveMediaSessions(excludedKey: String? = null) {
         runCatching {
             val mgr = mediaSessionManager ?: return
             val component = ComponentName(this, LauncherNotificationListenerService::class.java)
-            selectBestMediaController(mgr.getActiveSessions(component))
+            selectBestMediaController(mgr.getActiveSessions(component), excludedKey = excludedKey)
         }
     }
 
-    private fun selectBestMediaController(controllers: List<MediaController>?) {
+    private fun selectBestMediaController(
+        controllers: List<MediaController>?,
+        excludedKey: String? = null
+    ) {
         if (controllers.isNullOrEmpty()) {
             detachMediaController()
             GlanceLiveBridge.updateMusicState(MusicGlanceState())
@@ -119,7 +124,10 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         // Prefer actively playing or buffering sessions first, then paused sessions that STILL
         // have an active notification (so cleared/dismissed media hides immediately).
         val activeNotifPackages = runCatching {
-            activeNotifications?.mapNotNull { it.packageName }?.toSet()
+            activeNotifications
+                ?.filter { excludedKey == null || it.key != excludedKey }
+                ?.mapNotNull { it.packageName }
+                ?.toSet()
         }.getOrNull().orEmpty()
 
         val best = controllers.firstOrNull { controller ->
@@ -144,7 +152,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             runCatching { best.registerCallback(mediaCallback) }
         }
         GlanceLiveBridge.setActiveMediaController(best)
-        publishMusicFromController(best)
+        publishMusicFromController(best, excludedKey = excludedKey)
     }
 
     private fun detachMediaController() {
@@ -162,7 +170,10 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         return !title.isNullOrBlank()
     }
 
-    private fun publishMusicFromController(controller: MediaController?) {
+    private fun publishMusicFromController(
+        controller: MediaController?,
+        excludedKey: String? = null
+    ) {
         if (controller == null) {
             GlanceLiveBridge.updateMusicState(MusicGlanceState())
             return
@@ -194,7 +205,9 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         }
         if (isPaused) {
             val hasLiveNotification = runCatching {
-                activeNotifications?.any { it.packageName == pkg } == true
+                activeNotifications?.any {
+                    (excludedKey == null || it.key != excludedKey) && it.packageName == pkg
+                } == true
             }.getOrDefault(false)
             if (!hasLiveNotification) {
                 GlanceLiveBridge.updateMusicState(MusicGlanceState())

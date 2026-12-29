@@ -108,8 +108,9 @@ fun AtAGlanceSlot(
     var showForecastSheet by remember { mutableStateOf(false) }
     var showHydrationSheet by remember { mutableStateOf(false) }
 
-    // Lightweight lifecycle-aware live time ticker via system broadcasts (zero busy-polling!)
+    // Lightweight lifecycle-aware live time ticker via system broadcasts (ON_START/ON_STOP symmetric).
     DisposableEffect(context, lifecycleOwner) {
+        var receiverRegistered = false
         fun syncClock() {
             currentDate = LocalDate.now()
             currentTime = LocalTime.now()
@@ -131,12 +132,36 @@ fun AtAGlanceSlot(
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        fun registerReceiverIfNeeded() {
+            if (receiverRegistered) return
+            syncClock()
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
+
+        fun unregisterReceiverIfNeeded() {
+            if (!receiverRegistered) return
+            runCatching { context.unregisterReceiver(receiver) }
+            receiverRegistered = false
+        }
+
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            registerReceiverIfNeeded()
+        }
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                syncClock()
-                onRefreshChargeTime()
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    registerReceiverIfNeeded()
+                    onRefreshChargeTime()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    syncClock()
+                    onRefreshChargeTime()
+                }
+                Lifecycle.Event.ON_STOP -> unregisterReceiverIfNeeded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
@@ -144,7 +169,7 @@ fun AtAGlanceSlot(
         onDispose {
             onInteractionActiveChange(false)
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            runCatching { context.unregisterReceiver(receiver) }
+            unregisterReceiverIfNeeded()
         }
     }
 

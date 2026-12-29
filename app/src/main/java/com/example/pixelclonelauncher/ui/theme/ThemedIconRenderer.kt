@@ -30,10 +30,12 @@ import androidx.core.graphics.createBitmap
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
 import com.example.pixelclonelauncher.data.notifications.PackageNotificationBadge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -142,6 +144,7 @@ object ThemedIconRenderer {
             (value.width * value.height * BYTES_PER_PIXEL).coerceAtLeast(1)
     }
 
+    private val renderScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
 
     private fun computeCacheBytes(): Int {
@@ -179,30 +182,35 @@ object ThemedIconRenderer {
         val key = config.cacheKeyFor(app, safeSize)
         cache.get(key)?.let { return it }
 
-        return coroutineScope {
-            var created: Deferred<ImageBitmap?>? = null
-            val deferred = inFlight.computeIfAbsent(key) {
-                async(Dispatchers.Default) {
-                    try {
-                        val rendered = renderInternal(
-                            app = app,
-                            bgArgb = config.bgArgb,
-                            fgArgb = config.fgArgb,
-                            fallbackEnabled = config.fallbackEnabled,
-                            sizePx = safeSize,
-                            loadRawDrawable = loadRawDrawable
-                        )
-                        if (rendered != null) {
-                            cache.put(key, rendered)
-                        }
-                        rendered
-                    } finally {
-                        created?.let { inFlight.remove(key, it) }
-                    }
-                }.also { created = it }
+        val existing = inFlight[key]
+        val deferred = if (existing != null && !existing.isCompleted) {
+            existing
+        } else {
+            val created = renderScope.async(start = CoroutineStart.LAZY) {
+                val rendered = renderInternal(
+                    app = app,
+                    bgArgb = config.bgArgb,
+                    fgArgb = config.fgArgb,
+                    fallbackEnabled = config.fallbackEnabled,
+                    sizePx = safeSize,
+                    loadRawDrawable = loadRawDrawable
+                )
+                if (rendered != null) {
+                    cache.put(key, rendered)
+                }
+                rendered
             }
-            deferred.await()
+            val winner = inFlight.putIfAbsent(key, created)
+            if (winner != null) {
+                created.cancel()
+                winner
+            } else {
+                created.invokeOnCompletion { inFlight.remove(key, created) }
+                created.start()
+                created
+            }
         }
+        return deferred.await()
     }
 
     /**

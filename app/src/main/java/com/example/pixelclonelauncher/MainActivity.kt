@@ -451,6 +451,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
         runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurEnabledListener) }
+        widgetHostManager.clearHostViewCacheForContext(this)
         super.onDestroy()
     }
 
@@ -2208,6 +2209,7 @@ private fun LauncherRoot(
                                     if (finalMove.isOverRemove) {
                                         viewModel.removeWorkspaceItem(finalMove.item)
                                     } else if (finalMove.isValidTarget) {
+                                        dragController.markPendingDropPage(finalMove.targetPage)
                                         viewModel.moveWidgetItem(
                                             item = finalMove.item,
                                             targetPage = finalMove.targetPage,

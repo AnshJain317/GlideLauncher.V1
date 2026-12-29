@@ -207,6 +207,26 @@ class WidgetHostManager(context: Context) {
         hostViewThemeVersion.clear()
     }
 
+    /**
+     * Releases cached host views inflated with [activityContext] when that Activity is destroyed,
+     * preventing Activity context leaks without deleting any `appWidgetId` bindings.
+     */
+    fun clearHostViewCacheForContext(activityContext: Context) {
+        if (lastThemedContextRef?.get() === activityContext) {
+            lastThemedContextRef = null
+        }
+        val iterator = hostViewCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val (widgetId, view) = iterator.next()
+            if (view.context === activityContext) {
+                view.clearColorOverrides()
+                (view.parent as? ViewGroup)?.removeView(view)
+                iterator.remove()
+                hostViewThemeVersion.remove(widgetId)
+            }
+        }
+    }
+
     fun buildSizeOptions(widthDp: Float, heightDp: Float): Bundle = Bundle().apply {
         val w = widthDp.roundToInt().coerceAtLeast(1)
         val h = heightDp.roundToInt().coerceAtLeast(1)

@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import android.os.LocaleList
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -187,6 +189,9 @@ private fun Modifier.expressivePressScale(interactionSource: MutableInteractionS
         scaleY = scale
     }
 }
+
+private fun resolveActiveLocale(locales: LocaleList): Locale =
+    if (!locales.isEmpty) locales[0] else Locale.getDefault()
 
 private fun formatLiters(ml: Int): String {
     val liters = ml / 1000f
@@ -326,8 +331,10 @@ fun PrimaryAtAGlanceCard(
     onWeatherClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val formattedDate = remember(currentDate, Locale.getDefault()) {
-        val formatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
+    val locales = LocalConfiguration.current.locales
+    val locale = remember(locales) { resolveActiveLocale(locales) }
+    val formattedDate = remember(currentDate, locale) {
+        val formatter = DateTimeFormatter.ofPattern("EEE, MMM d", locale)
         currentDate.format(formatter)
     }
     val headlineText = remember(model.showGreeting, currentHour, model.userName, formattedDate) {

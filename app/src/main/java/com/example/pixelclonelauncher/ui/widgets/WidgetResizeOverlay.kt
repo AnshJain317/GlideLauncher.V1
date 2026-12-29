@@ -203,10 +203,11 @@ fun WidgetResizeOverlay(
 
                 ResizeEdge.LEFT -> {
                     val rightEdge = startCol + startSpanX
-                    val desiredCol = (startCol + deltaCols).coerceIn(0, rightEdge - latestLimits.minSpanX)
+                    val maxDesiredCol = (rightEdge - latestLimits.minSpanX).coerceAtLeast(0)
+                    val desiredCol = (startCol + deltaCols).coerceIn(0, maxDesiredCol)
                     val desiredSpanX = (rightEdge - desiredCol)
                         .coerceIn(latestLimits.minSpanX, latestLimits.maxSpanX)
-                    nextCol = rightEdge - desiredSpanX
+                    nextCol = (rightEdge - desiredSpanX).coerceAtLeast(0)
                     nextSpanX = desiredSpanX
                 }
 
@@ -218,10 +219,11 @@ fun WidgetResizeOverlay(
 
                 ResizeEdge.TOP -> {
                     val bottomEdge = startRow + startSpanY
-                    val desiredRow = (startRow + deltaRows).coerceIn(0, bottomEdge - latestLimits.minSpanY)
+                    val maxDesiredRow = (bottomEdge - latestLimits.minSpanY).coerceAtLeast(0)
+                    val desiredRow = (startRow + deltaRows).coerceIn(0, maxDesiredRow)
                     val desiredSpanY = (bottomEdge - desiredRow)
                         .coerceIn(latestLimits.minSpanY, latestLimits.maxSpanY)
-                    nextRow = bottomEdge - desiredSpanY
+                    nextRow = (bottomEdge - desiredSpanY).coerceAtLeast(0)
                     nextSpanY = desiredSpanY
                 }
             }

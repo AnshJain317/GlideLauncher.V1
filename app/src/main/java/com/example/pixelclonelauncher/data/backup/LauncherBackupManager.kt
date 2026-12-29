@@ -155,23 +155,24 @@ class LauncherBackupManager(
     suspend fun applyBackup(backup: ParsedBackup): Result<BackupRestoreResult> =
         withContext(Dispatchers.IO) {
             try {
-                // 1. Restore settings first (Demo Mode is never persisted or enabled by backups).
-                preferencesDataStore.restoreSettings(backup.settings)
+                // 1. Snapshot existing appWidgetIds so we only free them after Room succeeds.
+                val oldWidgetIds = workspaceItemDao.getAllItemsOnce()
+                    .filter { it.type == ItemType.WIDGET && it.appWidgetId >= 0 }
+                    .map { it.appWidgetId }
 
-                // 2. Free any currently allocated appWidgetIds before replacing Room rows.
-                val existingItems = workspaceItemDao.getAllItemsOnce()
-                for (existing in existingItems) {
-                    if (existing.type == ItemType.WIDGET && existing.appWidgetId >= 0) {
-                        widgetHostManager.deleteWidgetId(existing.appWidgetId)
-                    }
-                }
-
-                // 3. Atomically replace Workspace, Dock, and Folder items in a single Room transaction.
+                // 2. Atomically replace Workspace, Dock, and Folder items in a single Room transaction.
                 workspaceItemDao.replaceAllFromBackup(
                     topLevelItems = backup.topLevelItems,
                     folderTempKeyByIndex = backup.folderTempKeyByIndex,
                     childrenByFolderTempKey = backup.childrenByFolderTempKey
                 )
+
+                // 3. Only after Room succeeds, free old widget IDs and restore preferences
+                //    (Demo Mode is never persisted or enabled by backups).
+                for (widgetId in oldWidgetIds) {
+                    widgetHostManager.deleteWidgetId(widgetId)
+                }
+                preferencesDataStore.restoreSettings(backup.settings)
 
                 Result.success(
                     BackupRestoreResult(
