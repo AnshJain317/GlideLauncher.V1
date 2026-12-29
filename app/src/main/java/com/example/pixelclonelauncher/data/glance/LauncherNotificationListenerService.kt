@@ -16,6 +16,9 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.pixelclonelauncher.data.notifications.NotificationBadgeStore
+import com.example.pixelclonelauncher.data.notifications.NotificationPreviewItem
+import com.example.pixelclonelauncher.data.notifications.PackageNotificationBadge
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 
@@ -61,6 +64,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         GlanceLiveBridge.setNotificationListenerConnected(true)
+        NotificationBadgeStore.attachListener(this)
 
         scanAllActiveNotifications()
 
@@ -80,6 +84,8 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         }
         mediaSessionManager = null
+        NotificationBadgeStore.detachListener(this)
+        NotificationBadgeStore.clearAll()
         GlanceLiveBridge.setNotificationListenerConnected(false)
         super.onListenerDisconnected()
     }
@@ -110,13 +116,19 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // Prefer actively playing or buffering sessions first, then paused sessions with metadata.
+        // Prefer actively playing or buffering sessions first, then paused sessions that STILL
+        // have an active notification (so cleared/dismissed media hides immediately).
+        val activeNotifPackages = runCatching {
+            activeNotifications?.mapNotNull { it.packageName }?.toSet()
+        }.getOrNull().orEmpty()
+
         val best = controllers.firstOrNull { controller ->
             val st = controller.playbackState?.state
             (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) &&
                 hasUsableMetadata(controller)
         } ?: controllers.firstOrNull { controller ->
             controller.playbackState?.state == PlaybackState.STATE_PAUSED &&
+                controller.packageName in activeNotifPackages &&
                 hasUsableMetadata(controller)
         }
 
@@ -171,8 +183,25 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         val state = controller.playbackState?.state
-        val isActive = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        val isPlayingOrBuffering = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        val isPaused = state == PlaybackState.STATE_PAUSED
         val pkg = controller.packageName.orEmpty()
+
+        // Strictly hide Music Now Playing when stopped/none/destroyed or when paused without a live notification.
+        if (!isPlayingOrBuffering && !isPaused) {
+            GlanceLiveBridge.updateMusicState(MusicGlanceState())
+            return
+        }
+        if (isPaused) {
+            val hasLiveNotification = runCatching {
+                activeNotifications?.any { it.packageName == pkg } == true
+            }.getOrDefault(false)
+            if (!hasLiveNotification) {
+                GlanceLiveBridge.updateMusicState(MusicGlanceState())
+                return
+            }
+        }
+
         val (appName, appIcon) = GlanceLiveBridge.resolveAppInfo(this, pkg)
 
         GlanceLiveBridge.updateMusicState(
@@ -183,7 +212,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 appName = appName,
                 appIcon = appIcon,
                 albumArt = art,
-                isPlaying = isActive,
+                isPlaying = isPlayingOrBuffering,
                 hasActiveSession = true
             )
         )
@@ -191,8 +220,12 @@ class LauncherNotificationListenerService : NotificationListenerService() {
 
     private fun scanAllActiveNotifications(excludedKey: String? = null) {
         val notifications = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val rankingMap = runCatching { currentRanking }.getOrNull()
+        val ranking = Ranking()
         val deliveries = mutableListOf<DeliveryGlanceState>()
         var mapsNav: MapsNavigationGlanceState? = null
+        val badgeItemsByPkg = LinkedHashMap<String, MutableList<NotificationPreviewItem>>()
+        val ownPackage = packageName
 
         for (sbn in notifications) {
             if (excludedKey != null && sbn.key == excludedKey) continue
@@ -204,20 +237,59 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 if (parsed != null && mapsNav == null) {
                     mapsNav = parsed
                 }
-                continue
-            }
-
-            if (pkg in DELIVERY_PACKAGES) {
+            } else if (pkg in DELIVERY_PACKAGES) {
                 val parsed = parseDeliveryNotification(sbn, notification, pkg)
                 if (parsed != null) {
                     deliveries.add(parsed)
                 }
             }
+
+            // Strict Stock Pixel Badge Filtering (No Spam Dots)
+            if (pkg == ownPackage) continue
+            val flags = notification.flags
+            if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
+            if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) continue
+            if ((flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) continue
+
+            if (rankingMap != null && rankingMap.getRanking(sbn.key, ranking)) {
+                if (!ranking.canShowBadge() || ranking.isSuspended) continue
+            }
+
+            val fields = extractTextFields(notification)
+            val previewTitle = fields.title
+                .ifBlank { notification.extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty() }
+                .ifBlank { fields.ticker }
+            val previewText = fields.bigText
+                .ifBlank { fields.text }
+                .ifBlank { fields.subText }
+                .ifBlank { fields.infoText }
+            if (previewTitle.isBlank() && previewText.isBlank()) continue
+
+            val preview = NotificationPreviewItem(
+                key = sbn.key,
+                title = previewTitle.ifBlank { previewText },
+                text = if (previewTitle.isBlank()) "" else previewText,
+                postTime = sbn.postTime,
+                contentIntent = notification.contentIntent,
+                isClearable = sbn.isClearable
+            )
+            badgeItemsByPkg.getOrPut(pkg) { mutableListOf() }.add(preview)
+        }
+
+        val badgesMap = LinkedHashMap<String, PackageNotificationBadge>(badgeItemsByPkg.size)
+        for ((pkg, items) in badgeItemsByPkg) {
+            val sorted = items.sortedByDescending { it.postTime }
+            badgesMap[pkg] = PackageNotificationBadge(
+                packageName = pkg,
+                count = sorted.size,
+                previews = sorted
+            )
         }
 
         deliveries.sortByDescending { it.postTimeMillis }
         GlanceLiveBridge.updateDeliveryOrders(deliveries)
         GlanceLiveBridge.updateMapsNavigation(mapsNav)
+        NotificationBadgeStore.updateBadges(badgesMap)
     }
 
     private fun extractTextFields(notification: Notification): ExtractedFields {

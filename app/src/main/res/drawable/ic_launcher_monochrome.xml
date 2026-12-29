@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean single-color monochrome silhouette matching ic_launcher_foreground -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M41,34L47,34C50.31,34 53,36.69 53,40L53,46C53,49.31 50.31,52 47,52L41,52C37.69,52 35,49.31 35,46L35,40C35,36.69 37.69,34 41,34Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M65,33.5C65.7,39.2 68.3,41.8 74,42.5C68.3,43.2 65.7,45.8 65,51.5C64.3,45.8 61.7,43.2 56,42.5C61.7,41.8 64.3,39.2 65,33.5Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M44,56C48.97,56 53,60.03 53,65C53,69.97 48.97,74 44,74C39.03,74 35,69.97 35,65C35,60.03 39.03,56 44,56Z" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M62,56L68,56C71.31,56 74,58.69 74,62L74,68C74,71.31 71.31,74 68,74L62,74C58.69,74 56,71.31 56,68L56,62C56,58.69 58.69,56 62,56Z" />
+</vector>

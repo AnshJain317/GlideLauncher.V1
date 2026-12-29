@@ -163,11 +163,11 @@ fun AppGrid(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 6.dp,
+                        top = 4.dp,
                         bottom = bottomContentPadding + 24.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (hideAppLabels) 16.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (hideAppLabels) 14.dp else 10.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { coords ->
@@ -193,7 +193,7 @@ fun AppGrid(
                                 iconSize = iconSize,
                                 isDarkTheme = isDarkTheme,
                                 hapticFeedbackEnabled = hapticFeedbackEnabled,
-                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                                modifier = Modifier.padding(top = 0.dp, bottom = 2.dp)
                             )
                         }
                     }
@@ -206,7 +206,7 @@ fun AppGrid(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 10.dp),
+                                    .padding(top = 6.dp, bottom = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
@@ -258,7 +258,8 @@ fun AppGrid(
                                 labelColorOverride = labelColor,
                                 useLabelShadow = lowOpacityContrast,
                                 isExternalLongPressed = isLongPressed,
-                                hapticFeedbackEnabled = hapticFeedbackEnabled
+                                hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                isAppDrawer = true
                             )
                         }
                     }

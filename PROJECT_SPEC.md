@@ -40,9 +40,10 @@ All settings screens must include `navigationBarsPadding()` so bottom text never
 ## 4. Phased Build Roadmap
 - Milestone 1 & 1.5 (Done): Core Shell, Dock, Search Pill, Frosted Blurred Android 17 App Drawer, Direct Opacity Controls, Long-Press Home Card, Settings Hub shell.
 - Milestone 2 (Done): Multi-page Workspace Grid, Room Persistence, Drag-and-Drop (Home, Dock, Drawer-to-Home), Custom-Shape Folders + Cover Mode, Long-Press App Shortcuts & Per-Icon Customize, Home/Folder Settings.
-- Milestone 3 (Current): Full Interactive At a Glance Engine (Date & Weather, Music Now Playing, Live Delivery Orders, Maps Navigation, Torch ON, Upcoming Calendar Events, Upcoming Alarms, Hydration Tracker, Battery Low/Charging ETA/Full + Emulator Demo Mode), Priority Engine, Search Pill Providers, Accessibility Service & Home Gestures (Swipe Down + Double-Tap Lock).
-- Milestone 4: Native Android Widgets (`AppWidgetHost`), Grouped Blurred Widget Picker, Resize & Corner Radius Controls, Swipeable Dock Pages.
-- Milestone 5: External Icon Packs, 20+ Icon Shapes, Forced Monochrome Themed Icons, Drawer Hidden Apps & Folders, Live Settings Search, and JSON Backup & Restore.
+- Milestone 3 (Done): Full Interactive At a Glance Engine (Date & Weather, Music Now Playing, Live Delivery Orders, Maps Navigation, Torch ON, Upcoming Calendar Events, Upcoming Alarms, Hydration Tracker, Battery Low/Charging ETA/Full + Emulator Demo Mode), Priority Engine, Search Pill Providers, Accessibility Service & Home Gestures (Swipe Down + Double-Tap Lock).
+- Milestone 4A (Done): Native Android Widgets (`AppWidgetHost`), Grouped Blurred Widget Picker, Per-Slot HostView Ownership, Resize & Corner Radius/Padding Controls.
+- Milestone 4B (Done): Live Notification Dots/Count Badges & Long-Press Notification Previews (`NotificationBadgeStore`, `NotificationBadgeOverlay`), Swipeable Multi-Page Dock synced with Root DragLayer, and Android 13–17 Material You Themed Icons (`ThemedIconRenderer` with `LruCache` + adaptive monochrome fallback).
+- Milestone 5 (Planned): External Icon Packs, 20+ Icon Shapes, Drawer Hidden Apps & Folders, Live Settings Search, and JSON Backup & Restore.
 
 ## 5. Strict Engineering Rules
 - Smoothness: Use `Modifier.graphicsLayer` for drag/swipe offsets. Never load bitmaps or query `LauncherApps` on the main thread; cache icons in an in-memory `LruCache`.

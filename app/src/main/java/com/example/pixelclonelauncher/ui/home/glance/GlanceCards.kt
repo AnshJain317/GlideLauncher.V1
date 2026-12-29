@@ -114,6 +114,11 @@ private val ExpressiveCookie8Shape: Shape = GenericShape { size, _ ->
 private val ExpressiveSquircle16 = RoundedCornerShape(16.dp)
 private val ExpressivePillSquare18 = RoundedCornerShape(18.dp)
 
+// Shared Smartspace alignment constants so every card stays locked to steady baselines
+internal val SmartspaceSlotHeight = 58.dp
+private val SmartspaceHorizontalPadding = 4.dp
+private val SmartspaceIconToTextGap = 12.dp
+
 @Immutable
 data class SmartspacePalette(
     val useDarkText: Boolean
@@ -305,10 +310,18 @@ private fun InlineIconChip(
     }
 }
 
+/**
+ * Unified primary At a Glance card (always index 0):
+ * - Line 1: Greeting (+ optional name) when enabled, or classic Date fallback when off.
+ * - Line 2: Clean aligned metadata row (`Date • Time • [Weather icon] Temp` or `Time • [Weather icon] Temp`),
+ *   strictly with NO Hydration and NO Battery stats inside this card.
+ */
 @Composable
-fun DateAndWeatherCard(
+fun PrimaryAtAGlanceCard(
     currentDate: LocalDate,
-    model: GlanceCardModel.DateAndWeather,
+    currentHour: Int,
+    formattedTime: String,
+    model: GlanceCardModel.Primary,
     palette: SmartspacePalette,
     onDateClick: () -> Unit,
     onWeatherClick: () -> Unit,
@@ -318,103 +331,32 @@ fun DateAndWeatherCard(
         val formatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
         currentDate.format(formatter)
     }
-
-    Column(
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .height(60.dp)
-            .padding(horizontal = 2.dp)
-    ) {
-        Text(
-            text = formattedDate,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 21.sp,
-                lineHeight = 25.sp,
-                fontWeight = FontWeight.Medium,
-                shadow = palette.textShadow
-            ),
-            color = palette.primaryText,
-            maxLines = 1,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDateClick
-                )
-        )
-
-        if (model.weatherEnabled) {
-            val weather = model.weather
-            if (weather != null && weather.hasValidData) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onWeatherClick
-                        )
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            WmoWeatherMapper.iconResFor(weather.weatherCode, weather.isDay)
-                        ),
-                        contentDescription = null,
-                        tint = if (palette.useDarkText) {
-                            palette.primaryText
-                        } else {
-                            weatherIconTint(weather.weatherCode, weather.isDay, palette.primaryText)
-                        },
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "${weather.formattedTempWithUnit(model.useFahrenheit)} • ${
-                            WmoWeatherMapper.labelFor(weather.weatherCode, weather.isDay)
-                        }",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = palette.textShadow
-                        ),
-                        color = palette.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+    val headlineText = remember(model.showGreeting, currentHour, model.userName, formattedDate) {
+        if (model.showGreeting) {
+            val base = greetingForHour(currentHour)
+            val trimmed = model.userName.trim()
+            if (trimmed.isEmpty()) base else "$base, $trimmed"
+        } else {
+            formattedDate
         }
     }
-}
-
-@Composable
-fun GreetingCard(
-    model: GlanceCardModel.Greeting,
-    currentHour: Int,
-    palette: SmartspacePalette,
-    onHeadlineClick: () -> Unit,
-    onWeatherClick: () -> Unit,
-    onHydrationClick: () -> Unit,
-    onBatteryClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val greetingText = remember(currentHour, model.userName) {
-        val base = greetingForHour(currentHour)
-        val trimmed = model.userName.trim()
-        if (trimmed.isEmpty()) base else "$base, $trimmed"
+    val showWeather = model.weatherEnabled && model.weather != null && model.weather.hasValidData
+    val dateTimeLine = remember(model.showGreeting, model.showTime, formattedDate, formattedTime) {
+        buildList {
+            if (model.showGreeting) add(formattedDate)
+            if (model.showTime && formattedTime.isNotBlank()) add(formattedTime)
+        }.joinToString(" • ")
     }
 
     Column(
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .height(60.dp)
-            .padding(horizontal = 2.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
     ) {
         Text(
-            text = greetingText,
+            text = headlineText,
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 21.sp,
                 lineHeight = 25.sp,
@@ -429,107 +371,91 @@ fun GreetingCard(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onHeadlineClick
+                    onClick = onDateClick
                 )
         )
 
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (model.weatherEnabled && model.weather != null && model.weather.hasValidData) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onWeatherClick
-                    )
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            WmoWeatherMapper.iconResFor(model.weather.weatherCode, model.weather.isDay)
-                        ),
-                        contentDescription = null,
-                        tint = if (palette.useDarkText) {
-                            palette.secondaryText
-                        } else {
-                            weatherIconTint(model.weather.weatherCode, model.weather.isDay, palette.secondaryText)
-                        },
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = model.weather.formattedTempWithUnit(model.useFahrenheit),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = palette.textShadow
-                        ),
-                        color = palette.secondaryText,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (model.hydration != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onHydrationClick
-                    )
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_water_drop),
-                        contentDescription = null,
-                        tint = if (palette.useDarkText) palette.secondaryText else Color(0xFF81D4FA),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "${formatLiters(model.hydration.consumedMl)} / ${formatLiters(model.hydration.goalMl)}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            shadow = palette.textShadow
-                        ),
-                        color = palette.secondaryText,
-                        maxLines = 1
-                    )
-                }
-            }
-
+        if (dateTimeLine.isNotEmpty() || showWeather) {
+            Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onBatteryClick
-                )
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    painter = painterResource(
-                        if (model.batteryLevel <= 20) R.drawable.ic_battery_low
-                        else R.drawable.ic_battery_full
-                    ),
-                    contentDescription = null,
-                    tint = palette.secondaryText,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = "${model.batteryLevel}%",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        shadow = palette.textShadow
-                    ),
-                    color = palette.secondaryText,
-                    maxLines = 1
-                )
+                if (dateTimeLine.isNotEmpty()) {
+                    Text(
+                        text = dateTimeLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                            shadow = palette.textShadow
+                        ),
+                        color = palette.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onDateClick
+                            )
+                    )
+                }
+
+                if (dateTimeLine.isNotEmpty() && showWeather) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            shadow = palette.textShadow
+                        ),
+                        color = palette.secondaryText
+                    )
+                }
+
+                if (showWeather && model.weather != null) {
+                    val weather = model.weather
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onWeatherClick
+                            )
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                WmoWeatherMapper.iconResFor(weather.weatherCode, weather.isDay)
+                            ),
+                            contentDescription = null,
+                            tint = if (palette.useDarkText) {
+                                palette.primaryText
+                            } else {
+                                weatherIconTint(weather.weatherCode, weather.isDay, palette.primaryText)
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = weather.formattedTempWithUnit(model.useFahrenheit),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                                shadow = palette.textShadow
+                            ),
+                            color = palette.secondaryText,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -556,7 +482,9 @@ fun MapsNavigationCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -751,7 +679,9 @@ fun TorchOnCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -820,7 +750,9 @@ fun LiveDeliveryCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -983,7 +915,9 @@ fun CalendarEventCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1098,7 +1032,9 @@ fun AlarmUpcomingCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1184,7 +1120,9 @@ fun MusicNowPlayingCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1324,7 +1262,9 @@ fun HydrationGlanceCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1452,7 +1392,9 @@ fun BatteryAlertCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(60.dp)
+            .fillMaxWidth()
+            .height(SmartspaceSlotHeight)
+            .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
             .clickable(
                 interactionSource = interactionSource,

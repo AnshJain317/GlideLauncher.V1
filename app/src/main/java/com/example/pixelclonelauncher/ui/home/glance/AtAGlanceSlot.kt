@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +38,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
@@ -47,13 +50,19 @@ import com.example.pixelclonelauncher.data.glance.HydrationManager
 import com.example.pixelclonelauncher.data.glance.LiveMapTileProvider
 import com.example.pixelclonelauncher.data.glance.LiveMapTileResult
 import com.example.pixelclonelauncher.data.local.LauncherSettings
-import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Compact, borderless Pixel Smartspace slot anchored strictly to the top-left of Page 0
  * inside WorkspaceGrid. No full-width frosted banner wrappers — floats directly on wallpaper.
+ *
+ * Strict card order:
+ * 0. Unified Primary Card (Greeting + Date + live Time + Weather)
+ * 1. Dedicated Hydration Card (when Hydration tracker is enabled)
+ * 2+. Active-only conditional cards (Torch, Maps, Delivery, Music, Alarm, Calendar, Battery)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,6 +83,7 @@ fun AtAGlanceSlot(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val palette = remember(useDarkText) { SmartspacePalette(useDarkText = useDarkText) }
 
     val weatherState by GlanceLiveBridge.weatherState.collectAsStateWithLifecycle()
@@ -87,39 +97,55 @@ fun AtAGlanceSlot(
     val demoState by GlanceLiveBridge.demoState.collectAsStateWithLifecycle()
 
     var currentDate by remember { mutableStateOf(LocalDate.now()) }
-    var currentHour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    var currentTime by remember { mutableStateOf(LocalTime.now()) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var is24Hour by remember { mutableStateOf(DateFormat.is24HourFormat(context)) }
     var showForecastSheet by remember { mutableStateOf(false) }
     var showHydrationSheet by remember { mutableStateOf(false) }
 
-    DisposableEffect(context) {
+    // Lightweight lifecycle-aware live time ticker via system broadcasts (zero busy-polling!)
+    DisposableEffect(context, lifecycleOwner) {
+        fun syncClock() {
+            currentDate = LocalDate.now()
+            currentTime = LocalTime.now()
+            nowMillis = System.currentTimeMillis()
+            is24Hour = DateFormat.is24HourFormat(context)
+        }
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                currentDate = LocalDate.now()
-                currentHour = LocalTime.now().hour
-                nowMillis = System.currentTimeMillis()
+                syncClock()
+                if (intent?.action == Intent.ACTION_TIME_TICK) {
+                    onRefreshChargeTime()
+                }
             }
         }
         val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                syncClock()
+                onRefreshChargeTime()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         onDispose {
             onInteractionActiveChange(false)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            currentDate = LocalDate.now()
-            currentHour = LocalTime.now().hour
-            nowMillis = System.currentTimeMillis()
-            onRefreshChargeTime()
-        }
+    val formattedTime = remember(currentTime, is24Hour) {
+        val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+        currentTime.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
     }
 
     val demoMusic = remember(demoState, context) { GlanceLiveBridge.getDemoMusicState(context) }
@@ -169,10 +195,29 @@ fun AtAGlanceSlot(
         }
     }
 
-    var previousUrgentKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-
     val renderCard: @Composable (GlanceCardModel) -> Unit = { card ->
         when (card) {
+            is GlanceCardModel.Primary -> PrimaryAtAGlanceCard(
+                currentDate = currentDate,
+                currentHour = currentTime.hour,
+                formattedTime = formattedTime,
+                model = card,
+                palette = palette,
+                onDateClick = onDateClick,
+                onWeatherClick = { showForecastSheet = true }
+            )
+            is GlanceCardModel.Hydration -> HydrationGlanceCard(
+                data = card.data,
+                isDue = card.isDue,
+                palette = palette,
+                onBodyClick = { showHydrationSheet = true },
+                onAddGlass = onAddHydrationGlass,
+                onSnooze15m = onSnoozeHydration15m
+            )
+            is GlanceCardModel.TorchOn -> TorchOnCard(
+                palette = palette,
+                onTurnOff = onTurnOffTorch
+            )
             is GlanceCardModel.MapsNavigation -> MapsNavigationCard(
                 data = card.data,
                 palette = palette,
@@ -186,10 +231,6 @@ fun AtAGlanceSlot(
                         }
                     )
                 }
-            )
-            is GlanceCardModel.TorchOn -> TorchOnCard(
-                palette = palette,
-                onTurnOff = onTurnOffTorch
             )
             is GlanceCardModel.LiveDelivery -> LiveDeliveryCard(
                 data = card.data,
@@ -208,26 +249,6 @@ fun AtAGlanceSlot(
                     )
                 }
             )
-            is GlanceCardModel.CalendarEvent -> CalendarEventCard(
-                data = card.data,
-                nowMillis = nowMillis,
-                palette = palette,
-                onClick = {
-                    if (card.data.isDemo) {
-                        onDateClick()
-                    } else {
-                        CalendarMonitor.openCalendarEvent(context, card.data.eventId)
-                    }
-                }
-            )
-            is GlanceCardModel.HydrationDue -> HydrationGlanceCard(
-                data = card.data,
-                isDue = true,
-                palette = palette,
-                onBodyClick = { showHydrationSheet = true },
-                onAddGlass = onAddHydrationGlass,
-                onSnooze15m = onSnoozeHydration15m
-            )
             is GlanceCardModel.MusicNowPlaying -> MusicNowPlayingCard(
                 data = card.data,
                 palette = palette,
@@ -241,35 +262,23 @@ fun AtAGlanceSlot(
                 palette = palette,
                 onClick = { AlarmMonitor.openAlarms(context, card.data) }
             )
+            is GlanceCardModel.CalendarEvent -> CalendarEventCard(
+                data = card.data,
+                nowMillis = nowMillis,
+                palette = palette,
+                onClick = {
+                    if (card.data.isDemo) {
+                        onDateClick()
+                    } else {
+                        CalendarMonitor.openCalendarEvent(context, card.data.eventId)
+                    }
+                }
+            )
             is GlanceCardModel.BatteryAlert -> BatteryAlertCard(
                 kind = card.kind,
                 state = card.state,
                 palette = palette,
                 onClick = { BatteryMonitor.openBatterySettings(context) }
-            )
-            is GlanceCardModel.DateAndWeather -> DateAndWeatherCard(
-                currentDate = currentDate,
-                model = card,
-                palette = palette,
-                onDateClick = onDateClick,
-                onWeatherClick = { showForecastSheet = true }
-            )
-            is GlanceCardModel.Greeting -> GreetingCard(
-                model = card,
-                currentHour = currentHour,
-                palette = palette,
-                onHeadlineClick = onDateClick,
-                onWeatherClick = { showForecastSheet = true },
-                onHydrationClick = { showHydrationSheet = true },
-                onBatteryClick = { BatteryMonitor.openBatterySettings(context) }
-            )
-            is GlanceCardModel.HydrationProgress -> HydrationGlanceCard(
-                data = card.data,
-                isDue = false,
-                palette = palette,
-                onBodyClick = { showHydrationSheet = true },
-                onAddGlass = onAddHydrationGlass,
-                onSnooze15m = onSnoozeHydration15m
             )
         }
     }
@@ -282,23 +291,23 @@ fun AtAGlanceSlot(
             .clipToBounds()
     ) {
         if (cards.size <= 1) {
-            cards.firstOrNull()?.let { renderCard(it) }
+            // Hide pagination dots when only the primary card is present.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(SmartspaceSlotHeight),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                cards.firstOrNull()?.let { renderCard(it) }
+            }
         } else {
             val pagerState = rememberPagerState(pageCount = { cards.size })
 
-            val currentUrgentKeys = remember(cards) {
-                cards.filter { it.isUrgent }.map { it.stableKey }.toSet()
-            }
-            LaunchedEffect(currentUrgentKeys) {
-                val hasNewUrgent = currentUrgentKeys.any { it !in previousUrgentKeys }
-                previousUrgentKeys = currentUrgentKeys
-                if (hasNewUrgent && pagerState.currentPage != 0) {
-                    pagerState.animateScrollToPage(0)
-                }
-            }
+            // Smoothly clamp/settle back to a valid index whenever conditional cards disappear.
             LaunchedEffect(cards.size) {
                 if (pagerState.currentPage >= cards.size) {
-                    pagerState.animateScrollToPage((cards.size - 1).coerceAtLeast(0))
+                    val target = (cards.size - 1).coerceAtLeast(0)
+                    pagerState.animateScrollToPage(target)
                 }
             }
 
@@ -328,7 +337,7 @@ fun AtAGlanceSlot(
                     key = { index -> cards.getOrNull(index)?.stableKey ?: "fallback_$index" },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(62.dp)
+                        .height(SmartspaceSlotHeight)
                         .clipToBounds()
                 ) { pageIndex ->
                     val card = cards.getOrNull(pageIndex) ?: return@HorizontalPager
@@ -340,12 +349,12 @@ fun AtAGlanceSlot(
                     }
                 }
 
-                // Tiny left-aligned Pixel pagination indicator strip
+                // Clean left-aligned pagination dots matching exact active card count
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .padding(top = 6.dp, start = 2.dp)
+                        .padding(top = 6.dp, start = 4.dp)
                         .height(8.dp)
                 ) {
                     repeat(cards.size) { index ->

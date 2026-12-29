@@ -90,7 +90,8 @@ fun SuggestedAppsRow(
                         labelColorOverride = labelColor,
                         useLabelShadow = lowOpacityContrast,
                         isExternalLongPressed = isLongPressed,
-                        hapticFeedbackEnabled = hapticFeedbackEnabled
+                        hapticFeedbackEnabled = hapticFeedbackEnabled,
+                        isAppDrawer = true
                     )
                 }
             } else {

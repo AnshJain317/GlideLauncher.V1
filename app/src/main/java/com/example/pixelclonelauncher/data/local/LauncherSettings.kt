@@ -32,6 +32,20 @@ enum class SwipeDownGesture(val storageValue: String, val displayName: String) {
 }
 
 /**
+ * Display style for live notification badges across Home, Dock, Folders, and App Drawer.
+ */
+enum class NotificationBadgeStyle(val storageValue: String, val displayName: String) {
+    OFF("off", "Off"),
+    DOT("dot", "Dot"),
+    COUNT("count", "Count");
+
+    companion object {
+        fun fromStorageValue(value: String?): NotificationBadgeStyle =
+            entries.firstOrNull { it.storageValue == value } ?: DOT
+    }
+}
+
+/**
  * Text contrast tone for the borderless At a Glance Smartspace over the wallpaper.
  */
 enum class AtAGlanceTextTone(val storageValue: String, val displayName: String) {
@@ -79,6 +93,16 @@ data class LauncherSettings(
     val dockBackgroundOpacity: Float = LauncherPreferencesDataStore.DEFAULT_DOCK_OPACITY,
     val searchPillShortcut: SearchPillShortcut = SearchPillShortcut.GEMINI_LIVE,
     val searchBarProvider: SearchBarProvider = SearchBarProvider.GOOGLE,
+    val swipeableDockPagesEnabled: Boolean = false,
+    val dockPageCount: Int = 2,
+    // Notification Badges (M4B)
+    val notificationBadgeStyle: NotificationBadgeStyle = NotificationBadgeStyle.DOT,
+    val showBadgesInAppDrawer: Boolean = true,
+    val showNotificationPreviewInPopup: Boolean = true,
+    // Material You Themed Icons (M4B)
+    val themedIconsEnabled: Boolean = false,
+    val themedIconsInAppDrawer: Boolean = false,
+    val themedIconFallbackEnabled: Boolean = true,
     // General
     val hapticFeedbackEnabled: Boolean = true,
     val statusBarIconTint: String = "Auto",
@@ -107,6 +131,7 @@ data class LauncherSettings(
     val greetingEnabled: Boolean = true,
     val greetingUserName: String = "",
     val greetingAsDefaultFirst: Boolean = false,
+    val showTimeInAtAGlance: Boolean = true,
     val weatherManualCity: String = "",
     val weatherLat: Double = 0.0,
     val weatherLon: Double = 0.0,

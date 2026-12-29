@@ -60,10 +60,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +74,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.glance.GlanceIntentLauncher
+import com.example.pixelclonelauncher.data.notifications.NotificationBadgeStore
+import com.example.pixelclonelauncher.data.notifications.NotificationPreviewItem
+import com.example.pixelclonelauncher.data.notifications.PackageNotificationBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,11 +133,16 @@ fun AppContextPopup(
     onAddToHomeClick: () -> Unit,
     onPinShortcutClick: (shortcutId: String, label: String) -> Unit,
     onWidgetsClick: (providers: List<AppWidgetProviderInfo>) -> Unit,
+    notificationBadge: PackageNotificationBadge? = null,
+    showNotificationPreview: Boolean = true,
+    hapticFeedbackEnabled: Boolean = true,
+    onDismissNotification: (String) -> Unit = { NotificationBadgeStore.dismissNotification(it) },
     blurEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val androidContext = LocalContext.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val isFolder = contextState.isFolder
@@ -164,6 +175,13 @@ fun AppContextPopup(
     val hasShortcuts = !isFolder && shortcuts.isNotEmpty()
     val hasWidgets = !isFolder && widgets.isNotEmpty()
     val hasTier2Actions = hasWidgets || showAddToHome
+    val activePreview = if (showNotificationPreview && !isFolder) {
+        notificationBadge?.previews?.firstOrNull()
+    } else {
+        null
+    }
+    val hasNotificationPreview = activePreview != null
+    val extraNotificationCount = ((notificationBadge?.count ?: 0) - 1).coerceAtLeast(0)
 
     // Smoothly animated theme-aware surfaces (matches HomeLongPressMenu opacity so bright widgets don't bleed through).
     val surfaceColor by animateColorAsState(
@@ -264,12 +282,13 @@ fun AppContextPopup(
         val anchorCenterX = anchor.center.x
 
         val estimatedHeightPx = with(density) {
+            val previewH = if (hasNotificationPreview) 76.dp + PopupCardGap else 0.dp
             if (hasShortcuts) {
                 val pillH = PopupIconPillHeight + PopupCardGap
                 val tier2Rows = (if (hasWidgets) 1 else 0) + (if (showAddToHome) 1 else 0)
                 val tier2H = if (tier2Rows > 0) 48.dp * tier2Rows + 12.dp + PopupCardGap else 0.dp
                 val tier3H = 48.dp * shortcuts.size + 12.dp
-                (pillH + tier2H + tier3H + PopupNotchHeight).toPx()
+                (pillH + tier2H + previewH + tier3H + PopupNotchHeight).toPx()
             } else {
                 val rows = if (isFolder) {
                     3
@@ -280,7 +299,7 @@ fun AppContextPopup(
                         (if (showCustomize) 1 else 0) +
                         (if (showUninstall) 1 else 0)
                 }
-                (48.dp * rows + 12.dp + PopupNotchHeight).toPx()
+                (previewH + 48.dp * rows + 12.dp + PopupNotchHeight).toPx()
             }
         }
         val effectiveHeightPx = if (measuredPopupHeightPx > 0) measuredPopupHeightPx.toFloat() else estimatedHeightPx
@@ -451,8 +470,48 @@ fun AppContextPopup(
                     )
                 }
 
+                val notificationBlock: (@Composable () -> Unit)? = if (activePreview != null) {
+                    {
+                        NotificationPreviewCard(
+                            preview = activePreview,
+                            extraCount = extraNotificationCount,
+                            surfaceColor = surfaceColor,
+                            borderColor = borderColor,
+                            contentColor = onSurfaceColor,
+                            onOpen = {
+                                dismissSmoothly {
+                                    GlanceIntentLauncher.sendPendingIntentSafely(
+                                        context = androidContext,
+                                        pendingIntent = activePreview.contentIntent,
+                                        fallback = {
+                                            GlanceIntentLauncher.launchPackageOrIntent(
+                                                context = androidContext,
+                                                intent = null,
+                                                packageName = packageName
+                                            )
+                                        }
+                                    )
+                                }
+                            },
+                            onDismiss = {
+                                if (hapticFeedbackEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onDismissNotification(activePreview.key)
+                            },
+                            modifier = tier2Modifier
+                        )
+                    }
+                } else {
+                    null
+                }
+
                 if (placeAbove) {
                     tier1Block()
+                    if (notificationBlock != null) {
+                        Spacer(modifier = Modifier.height(PopupCardGap))
+                        notificationBlock()
+                    }
                     if (tier2Block != null) {
                         Spacer(modifier = Modifier.height(PopupCardGap))
                         tier2Block()
@@ -465,31 +524,86 @@ fun AppContextPopup(
                         Spacer(modifier = Modifier.height(PopupCardGap))
                         tier2Block()
                     }
+                    if (notificationBlock != null) {
+                        Spacer(modifier = Modifier.height(PopupCardGap))
+                        notificationBlock()
+                    }
                     Spacer(modifier = Modifier.height(PopupCardGap))
                     tier1Block()
                 }
             } else {
                 // Branch B — Single Unified Vertical Card (No Shortcuts or Folder)
-                UnifiedActionsCard(
-                    isFolder = isFolder,
-                    isCoverMode = contextState.item?.isCoverMode == true,
-                    showWidgets = hasWidgets,
-                    showAddToHome = showAddToHome,
-                    showRemove = showRemove,
-                    showUninstall = showUninstall,
-                    showCustomize = showCustomize,
-                    surfaceColor = surfaceColor,
-                    borderColor = borderColor,
-                    contentColor = onSurfaceColor,
-                    onAppInfoClick = { dismissSmoothly(onAppInfoClick) },
-                    onWidgetsClick = { dismissSmoothly { onWidgetsClick(widgets) } },
-                    onAddToHomeClick = { dismissSmoothly(onAddToHomeClick) },
-                    onRemoveClick = { dismissSmoothly(onRemoveClick) },
-                    onUninstallClick = { dismissSmoothly(onUninstallClick) },
-                    onCustomizeClick = { dismissSmoothly(onCustomizeClick) },
-                    onCoverModeToggle = { dismissSmoothly(onCoverModeToggle) },
-                    modifier = tier3Modifier
-                )
+                val notificationBlock: (@Composable () -> Unit)? = if (activePreview != null) {
+                    {
+                        NotificationPreviewCard(
+                            preview = activePreview,
+                            extraCount = extraNotificationCount,
+                            surfaceColor = surfaceColor,
+                            borderColor = borderColor,
+                            contentColor = onSurfaceColor,
+                            onOpen = {
+                                dismissSmoothly {
+                                    GlanceIntentLauncher.sendPendingIntentSafely(
+                                        context = androidContext,
+                                        pendingIntent = activePreview.contentIntent,
+                                        fallback = {
+                                            GlanceIntentLauncher.launchPackageOrIntent(
+                                                context = androidContext,
+                                                intent = null,
+                                                packageName = packageName
+                                            )
+                                        }
+                                    )
+                                }
+                            },
+                            onDismiss = {
+                                if (hapticFeedbackEnabled) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onDismissNotification(activePreview.key)
+                            },
+                            modifier = tier2Modifier
+                        )
+                    }
+                } else {
+                    null
+                }
+                val unifiedBlock: @Composable () -> Unit = {
+                    UnifiedActionsCard(
+                        isFolder = isFolder,
+                        isCoverMode = contextState.item?.isCoverMode == true,
+                        showWidgets = hasWidgets,
+                        showAddToHome = showAddToHome,
+                        showRemove = showRemove,
+                        showUninstall = showUninstall,
+                        showCustomize = showCustomize,
+                        surfaceColor = surfaceColor,
+                        borderColor = borderColor,
+                        contentColor = onSurfaceColor,
+                        onAppInfoClick = { dismissSmoothly(onAppInfoClick) },
+                        onWidgetsClick = { dismissSmoothly { onWidgetsClick(widgets) } },
+                        onAddToHomeClick = { dismissSmoothly(onAddToHomeClick) },
+                        onRemoveClick = { dismissSmoothly(onRemoveClick) },
+                        onUninstallClick = { dismissSmoothly(onUninstallClick) },
+                        onCustomizeClick = { dismissSmoothly(onCustomizeClick) },
+                        onCoverModeToggle = { dismissSmoothly(onCoverModeToggle) },
+                        modifier = tier3Modifier
+                    )
+                }
+
+                if (placeAbove) {
+                    if (notificationBlock != null) {
+                        notificationBlock()
+                        Spacer(modifier = Modifier.height(PopupCardGap))
+                    }
+                    unifiedBlock()
+                } else {
+                    unifiedBlock()
+                    if (notificationBlock != null) {
+                        Spacer(modifier = Modifier.height(PopupCardGap))
+                        notificationBlock()
+                    }
+                }
             }
 
             if (placeAbove) {
@@ -790,6 +904,119 @@ private fun ShortcutsCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NotificationPreviewCard(
+    preview: NotificationPreviewItem,
+    extraCount: Int,
+    surfaceColor: Color,
+    borderColor: Color,
+    contentColor: Color,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(PopupCardCornerRadius)
+    val relTime = remember(preview.postTime) { formatRelativeNotificationTime(preview.postTime) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(surfaceColor)
+            .border(width = 0.75.dp, color = borderColor, shape = cardShape)
+            .clickable(onClick = onOpen)
+            .padding(start = 14.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = preview.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = relTime,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = contentColor.copy(alpha = 0.62f),
+                maxLines = 1
+            )
+            if (preview.isClearable) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Dismiss notification",
+                        tint = contentColor.copy(alpha = 0.70f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        if (preview.text.isNotBlank()) {
+            Text(
+                text = preview.text,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp
+                ),
+                color = contentColor.copy(alpha = 0.78f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+        }
+
+        if (extraCount > 0) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "+$extraCount more",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun formatRelativeNotificationTime(postTimeMs: Long): String {
+    if (postTimeMs <= 0L) return "now"
+    val diffMs = (System.currentTimeMillis() - postTimeMs).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        minutes < 1L -> "now"
+        minutes < 60L -> "${minutes}m"
+        hours < 24L -> "${hours}h"
+        else -> "${days}d"
     }
 }
 

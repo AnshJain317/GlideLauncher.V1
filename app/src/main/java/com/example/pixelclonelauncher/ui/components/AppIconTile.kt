@@ -49,8 +49,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
+import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.rememberThemedIcon
 import kotlin.math.roundToInt
 
 /**
@@ -79,7 +83,8 @@ fun AppIconTile(
     useLabelShadow: Boolean = overWallpaper,
     isExternalLongPressed: Boolean = false,
     popInTrigger: Boolean = false,
-    hapticFeedbackEnabled: Boolean = false
+    hapticFeedbackEnabled: Boolean = false,
+    isAppDrawer: Boolean = false
 ) {
     var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
     LaunchedEffect(app.componentKey) {
@@ -87,6 +92,13 @@ fun AppIconTile(
             iconSet = loadIcon(app)
         }
     }
+
+    val badgeConfig = LocalNotificationBadgeConfig.current
+    val themedConfig = LocalThemedIconConfig.current
+    val useThemedIcon = shortcutIconOverride == null &&
+        if (isAppDrawer) themedConfig.enabledForDrawer() else themedConfig.enabled
+    val themedBitmap = rememberThemedIcon(app = app, enabled = useThemedIcon)
+    val badgeCount = badgeConfig.countForPackage(app.packageName, isAppDrawer = isAppDrawer)
 
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -180,7 +192,7 @@ fun AppIconTile(
             }
             .clip(RoundedCornerShape(16.dp))
             .then(clickModifier)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top
     ) {
@@ -205,7 +217,7 @@ fun AppIconTile(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val bitmapToShow = shortcutIconOverride ?: iconSet?.icon
+            val bitmapToShow = shortcutIconOverride ?: themedBitmap ?: iconSet?.icon
             if (bitmapToShow != null) {
                 Image(
                     bitmap = bitmapToShow,
@@ -225,13 +237,28 @@ fun AppIconTile(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f))
                 )
             }
+
+            if (badgeCount > 0) {
+                NotificationBadgeOverlay(
+                    count = badgeCount,
+                    style = badgeConfig.style,
+                    iconSize = iconSize,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
+            }
         }
 
         if (showLabel) {
-            Spacer(modifier = Modifier.height(6.dp))
-            val baseStyle = MaterialTheme.typography.labelMedium
+            Spacer(modifier = Modifier.height(5.dp))
+            val baseStyle = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                lineHeight = 14.sp
+            )
             val scaledStyle = if (labelFontScale != 1.0f) {
-                baseStyle.copy(fontSize = baseStyle.fontSize * labelFontScale)
+                baseStyle.copy(
+                    fontSize = baseStyle.fontSize * labelFontScale,
+                    lineHeight = baseStyle.lineHeight * labelFontScale
+                )
             } else {
                 baseStyle
             }

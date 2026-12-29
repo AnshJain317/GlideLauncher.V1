@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -48,6 +49,10 @@ import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import com.example.pixelclonelauncher.ui.components.NotificationBadgeOverlay
+import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
+import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.rememberThemedIcon
 
 @Composable
 fun MiniAppIcon(
@@ -62,10 +67,12 @@ fun MiniAppIcon(
             iconSet = loadIcon(app)
         }
     }
-    val currentIcons = iconSet
-    if (currentIcons != null) {
+    val themedConfig = LocalThemedIconConfig.current
+    val themedBitmap = rememberThemedIcon(app = app, enabled = themedConfig.enabled, sizePx = 96)
+    val bitmapToShow = themedBitmap ?: iconSet?.icon
+    if (bitmapToShow != null) {
         Image(
-            bitmap = currentIcons.icon,
+            bitmap = bitmapToShow,
             contentDescription = app.label,
             contentScale = ContentScale.Fit,
             modifier = modifier.fillMaxSize()
@@ -129,8 +136,31 @@ fun FolderIcon(
     }
 
     val folderSize = (56 * iconSizeScale).dp
+    val badgeConfig = LocalNotificationBadgeConfig.current
+    val themedConfig = LocalThemedIconConfig.current
+    val folderBadgeCount = remember(badgeConfig, childApps) {
+        badgeConfig.countForFolder(childApps.map { it.packageName })
+    }
+    val targetFolderBg = if (themedConfig.enabled && themedConfig.bgArgb != 0) {
+        val airyBg = Color(themedConfig.bgArgb)
+        val blendFraction = if (themedConfig.isDarkTheme) 0.26f else 0.18f
+        lerp(
+            airyBg,
+            MaterialTheme.colorScheme.surfaceContainerHighest,
+            blendFraction
+        ).copy(alpha = 0.90f)
+    } else if (themedConfig.enabled) {
+        val blendFraction = if (themedConfig.isDarkTheme) 0.25f else 0.20f
+        lerp(
+            MaterialTheme.colorScheme.surfaceContainerHighest,
+            MaterialTheme.colorScheme.primaryContainer,
+            blendFraction
+        ).copy(alpha = 0.88f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
+    }
     val folderBgColor by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f),
+        targetValue = targetFolderBg,
         animationSpec = tween(durationMillis = 220),
         label = "folderIconBg"
     )
@@ -165,78 +195,93 @@ fun FolderIcon(
                     val combinedScale = pressScale * longPressPulse.value
                     scaleX = combinedScale
                     scaleY = combinedScale
-                }
-                .clip(shape)
-                .background(folderBgColor),
+                },
             contentAlignment = Alignment.Center
         ) {
-            if (folderItem.isCoverMode && childApps.isNotEmpty()) {
-                val app = childApps.first()
-                MiniAppIcon(
-                    app = app,
-                    getCachedIcon = getCachedIcon,
-                    loadIcon = loadIcon,
-                    modifier = Modifier.padding(6.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .size(11.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f))
-                        .padding(2.dp)
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(folderBgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                if (folderItem.isCoverMode && childApps.isNotEmpty()) {
+                    val app = childApps.first()
+                    MiniAppIcon(
+                        app = app,
+                        getCachedIcon = getCachedIcon,
+                        loadIcon = loadIcon,
+                        modifier = Modifier.padding(6.dp)
+                    )
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .size(11.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
-            } else {
-                // 2x2 preview grid with 6.dp outer padding and 4.dp cell spacing
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f))
+                            .padding(2.dp)
                     ) {
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (childApps.isNotEmpty()) {
-                                MiniAppIcon(childApps[0], getCachedIcon, loadIcon)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                } else {
+                    // 2x2 preview grid with 6.dp outer padding and 4.dp cell spacing
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (childApps.isNotEmpty()) {
+                                    MiniAppIcon(childApps[0], getCachedIcon, loadIcon)
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (childApps.size > 1) {
+                                    MiniAppIcon(childApps[1], getCachedIcon, loadIcon)
+                                }
                             }
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (childApps.size > 1) {
-                                MiniAppIcon(childApps[1], getCachedIcon, loadIcon)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (childApps.size > 2) {
+                                    MiniAppIcon(childApps[2], getCachedIcon, loadIcon)
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (childApps.size > 3) {
+                                    MiniAppIcon(childApps[3], getCachedIcon, loadIcon)
+                                }
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (childApps.size > 2) {
-                                MiniAppIcon(childApps[2], getCachedIcon, loadIcon)
-                            }
-                        }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (childApps.size > 3) {
-                                MiniAppIcon(childApps[3], getCachedIcon, loadIcon)
-                            }
-                        }
-                    }
                 }
+            }
+
+            if (folderBadgeCount > 0) {
+                NotificationBadgeOverlay(
+                    count = folderBadgeCount,
+                    style = badgeConfig.style,
+                    iconSize = folderSize,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
             }
         }
 

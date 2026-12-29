@@ -190,7 +190,7 @@ fun AppDrawerSheet(
             maxWidth >= 600.dp -> 5
             else -> gridColumns.coerceIn(4, 5)
         }
-        val iconSize = if (effectiveColumns >= 5) 54.dp else 56.dp
+        val iconSize = if (effectiveColumns >= 5) 50.dp else 56.dp
         val headerHorizontalPadding = if (maxWidth >= 600.dp) 28.dp else 16.dp
 
         Box(
@@ -232,7 +232,7 @@ fun AppDrawerSheet(
                         .padding(horizontal = headerHorizontalPadding),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Box(
                         modifier = Modifier
@@ -243,7 +243,7 @@ fun AppDrawerSheet(
                     )
 
                     if (showSearchBar) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         DrawerSearchBar(
                             query = searchQuery,
@@ -258,7 +258,7 @@ fun AppDrawerSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 AppGrid(

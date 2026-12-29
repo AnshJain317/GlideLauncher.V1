@@ -24,6 +24,7 @@ import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
 import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
@@ -300,6 +301,9 @@ class LauncherViewModel(
 
     fun getCachedIcon(app: AppInfo): AppIconSet? = appRepository.getCachedIcon(app)
 
+    fun getRawIconDrawable(app: AppInfo): android.graphics.drawable.Drawable? =
+        appRepository.getRawIconDrawable(app)
+
     fun moveWorkspaceItem(
         item: WorkspaceItemEntity,
         page: Int,
@@ -312,7 +316,7 @@ class LauncherViewModel(
             workspaceMutex.withLock {
                 val allItems = workspaceItemDao.getAllItemsOnce()
                 val current = allItems.find { it.id == item.id } ?: return@withLock
-                val targetPage = if (container == ContainerType.DOCK) 0 else page
+                val targetPage = page.coerceAtLeast(0)
                 val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
 
                 // Same exact spot -> no-op.
@@ -383,8 +387,8 @@ class LauncherViewModel(
                         container == ContainerType.DOCK -> {
                         workspaceItemDao.updateItems(
                             listOf(
-                                current.copy(pageIndex = 0, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
-                                existingItem.copy(pageIndex = 0, cellX = current.cellX, cellY = 0, container = ContainerType.DOCK)
+                                current.copy(pageIndex = targetPage, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
+                                existingItem.copy(pageIndex = current.pageIndex, cellX = current.cellX, cellY = 0, container = ContainerType.DOCK)
                             )
                         )
                     }
@@ -395,7 +399,7 @@ class LauncherViewModel(
                         container == ContainerType.DOCK -> {
                         workspaceItemDao.updateItems(
                             listOf(
-                                current.copy(pageIndex = 0, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
+                                current.copy(pageIndex = targetPage, cellX = cellX, cellY = 0, container = ContainerType.DOCK),
                                 existingItem.copy(
                                     pageIndex = current.pageIndex,
                                     cellX = current.cellX,
@@ -419,7 +423,7 @@ class LauncherViewModel(
                                     listOf(
                                         current.copy(
                                             folderId = null,
-                                            pageIndex = 0,
+                                            pageIndex = targetPage,
                                             cellX = cellX,
                                             cellY = 0,
                                             container = ContainerType.DOCK
@@ -444,7 +448,7 @@ class LauncherViewModel(
                                 workspaceItemDao.updateItem(
                                     current.copy(
                                         folderId = targetFolderId,
-                                        pageIndex = 0,
+                                        pageIndex = existingItem.pageIndex,
                                         cellX = targetChildren.size,
                                         cellY = 0,
                                         container = ContainerType.DOCK
@@ -591,7 +595,7 @@ class LauncherViewModel(
         viewModelScope.launch {
             workspaceMutex.withLock {
                 val allItems = workspaceItemDao.getAllItemsOnce()
-                val targetPage = if (container == ContainerType.DOCK) 0 else page
+                val targetPage = page.coerceAtLeast(0)
                 val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
                 val appKey = "${app.packageName}::${app.activityName}"
 
@@ -1025,6 +1029,39 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setSearchBarProvider(provider) }
     }
 
+    fun setSwipeableDockPagesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setSwipeableDockPagesEnabled(enabled) }
+    }
+
+    fun setDockPageCount(count: Int) {
+        viewModelScope.launch { preferencesDataStore.setDockPageCount(count) }
+    }
+
+    // Milestone 4B: Notification Badges & Material You Themed Icons
+    fun setNotificationBadgeStyle(style: NotificationBadgeStyle) {
+        viewModelScope.launch { preferencesDataStore.setNotificationBadgeStyle(style) }
+    }
+
+    fun setShowBadgesInAppDrawer(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowBadgesInAppDrawer(show) }
+    }
+
+    fun setShowNotificationPreviewInPopup(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowNotificationPreviewInPopup(show) }
+    }
+
+    fun setThemedIconsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setThemedIconsEnabled(enabled) }
+    }
+
+    fun setThemedIconsInAppDrawer(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setThemedIconsInAppDrawer(enabled) }
+    }
+
+    fun setThemedIconFallbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setThemedIconFallbackEnabled(enabled) }
+    }
+
     fun setSwipeDownGesture(gesture: SwipeDownGesture) {
         viewModelScope.launch { preferencesDataStore.setSwipeDownGesture(gesture) }
     }
@@ -1056,6 +1093,10 @@ class LauncherViewModel(
 
     fun setGreetingAsDefaultFirst(asFirst: Boolean) {
         viewModelScope.launch { preferencesDataStore.setGreetingAsDefaultFirst(asFirst) }
+    }
+
+    fun setShowTimeInAtAGlance(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowTimeInAtAGlance(show) }
     }
 
     fun refreshWeather(force: Boolean = true) {

@@ -63,6 +63,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -108,6 +109,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService
+import com.example.pixelclonelauncher.data.notifications.NotificationBadgeStore
 import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
@@ -138,7 +140,13 @@ import com.example.pixelclonelauncher.ui.home.rememberLauncherDragController
 import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
 import com.example.pixelclonelauncher.ui.settings.SettingsCategory
 import com.example.pixelclonelauncher.ui.settings.SettingsScreen
+import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
+import com.example.pixelclonelauncher.ui.theme.LocalRawIconLoader
+import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.NotificationBadgeUiConfig
 import com.example.pixelclonelauncher.ui.theme.PixelCloneLauncherTheme
+import com.example.pixelclonelauncher.ui.theme.ThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.resolveThemedIconPalette
 import com.example.pixelclonelauncher.ui.widgets.WidgetActionPopup
 import com.example.pixelclonelauncher.ui.widgets.WidgetPickerSheet
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -415,6 +423,7 @@ private fun LauncherRoot(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val homeRevealEvent by viewModel.homeRevealEvent.collectAsStateWithLifecycle()
+    val badgesByPackage by NotificationBadgeStore.badgesByPackage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -648,7 +657,7 @@ private fun LauncherRoot(
                         drag.drawerApp?.let { app ->
                             viewModel.addAppToWorkspace(
                                 app = app,
-                                page = 0,
+                                page = target.pageIndex,
                                 cellX = target.slotIndex,
                                 cellY = 0,
                                 container = ContainerType.DOCK,
@@ -661,7 +670,7 @@ private fun LauncherRoot(
                         drag.item?.let { item ->
                             viewModel.moveWorkspaceItem(
                                 item = item,
-                                page = 0,
+                                page = target.pageIndex,
                                 cellX = target.slotIndex,
                                 cellY = 0,
                                 container = ContainerType.DOCK,
@@ -805,6 +814,44 @@ private fun LauncherRoot(
         dragController.openFolderId = null
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val (themedBgArgb, themedFgArgb) = remember(colorScheme, isDarkTheme) {
+        resolveThemedIconPalette(colorScheme, isDarkTheme)
+    }
+    val badgeUiConfig = remember(
+        badgesByPackage,
+        uiState.settings.notificationBadgeStyle,
+        uiState.settings.showBadgesInAppDrawer
+    ) {
+        NotificationBadgeUiConfig(
+            badgesByPackage = badgesByPackage,
+            style = uiState.settings.notificationBadgeStyle,
+            showInAppDrawer = uiState.settings.showBadgesInAppDrawer
+        )
+    }
+    val themedIconConfig = remember(
+        uiState.settings.themedIconsEnabled,
+        uiState.settings.themedIconsInAppDrawer,
+        uiState.settings.themedIconFallbackEnabled,
+        isDarkTheme,
+        themedBgArgb,
+        themedFgArgb
+    ) {
+        ThemedIconConfig(
+            enabled = uiState.settings.themedIconsEnabled,
+            applyInAppDrawer = uiState.settings.themedIconsInAppDrawer,
+            fallbackEnabled = uiState.settings.themedIconFallbackEnabled,
+            isDarkTheme = isDarkTheme,
+            bgArgb = themedBgArgb,
+            fgArgb = themedFgArgb
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalNotificationBadgeConfig provides badgeUiConfig,
+        LocalThemedIconConfig provides themedIconConfig,
+        LocalRawIconLoader provides viewModel::getRawIconDrawable
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val screenWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
@@ -1352,6 +1399,12 @@ private fun LauncherRoot(
                         }
                         dragController.longPressContext = null
                     },
+                    notificationBadge = NotificationBadgeStore.badgeForPackage(
+                        badgesByPackage,
+                        activeLongPress.packageName
+                    ),
+                    showNotificationPreview = uiState.settings.showNotificationPreviewInPopup,
+                    hapticFeedbackEnabled = uiState.settings.hapticFeedbackEnabled,
                     blurEnabled = blurActive,
                     modifier = Modifier.zIndex(85f)
                 )
@@ -1639,6 +1692,19 @@ private fun LauncherRoot(
                     onSetDockBackgroundOpacity = viewModel::setDockBackgroundOpacity,
                     onSetSearchPillShortcut = viewModel::setSearchPillShortcut,
                     onSetSearchBarProvider = viewModel::setSearchBarProvider,
+                    onSetSwipeableDockPagesEnabled = viewModel::setSwipeableDockPagesEnabled,
+                    onSetDockPageCount = viewModel::setDockPageCount,
+                    onSetNotificationBadgeStyle = viewModel::setNotificationBadgeStyle,
+                    onSetShowBadgesInAppDrawer = viewModel::setShowBadgesInAppDrawer,
+                    onSetShowNotificationPreviewInPopup = viewModel::setShowNotificationPreviewInPopup,
+                    onSetThemedIconsEnabled = viewModel::setThemedIconsEnabled,
+                    onSetThemedIconsInAppDrawer = viewModel::setThemedIconsInAppDrawer,
+                    onSetThemedIconFallbackEnabled = viewModel::setThemedIconFallbackEnabled,
+                    previewApps = remember(uiState.dockApps, uiState.allApps) {
+                        uiState.dockApps.ifEmpty { uiState.allApps }.take(5)
+                    },
+                    getCachedIcon = viewModel::getCachedIcon,
+                    loadIcon = viewModel::loadIcon,
                     onSetSwipeDownGesture = viewModel::setSwipeDownGesture,
                     onSetDoubleTapGesture = viewModel::setDoubleTapGesture,
                     onSetShowAtAGlance = viewModel::setShowAtAGlance,
@@ -1668,7 +1734,7 @@ private fun LauncherRoot(
                             onSetTextTone = viewModel::setAtAGlanceTextTone,
                             onSetGreetingEnabled = viewModel::setGreetingEnabled,
                             onSetGreetingUserName = viewModel::setGreetingUserName,
-                            onSetGreetingAsDefaultFirst = viewModel::setGreetingAsDefaultFirst,
+                            onSetShowTimeInAtAGlance = viewModel::setShowTimeInAtAGlance,
                             onRefreshWeather = { viewModel.refreshWeather(force = true) },
                             onSaveManualCity = { city ->
                                 viewModel.saveManualCityAndFetch(city) { result ->
@@ -1895,5 +1961,6 @@ private fun LauncherRoot(
                 }
             }
         }
+    }
     }
 }

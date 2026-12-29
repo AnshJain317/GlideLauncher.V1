@@ -242,9 +242,12 @@ fun HomeScreen(
         // NEVER flips edgeDirection to 0 or cancels an in-flight animateScrollToPage!
         val activePointerRoot = activeDrag?.pointerRoot
             ?: activeWidgetMove?.pointerRoot?.takeIf { it != Offset.Zero }
+        val isOverSwipeableDock = settings.swipeableDockPagesEnabled &&
+            activePointerRoot != null &&
+            dragController.isPointOverDock(activePointerRoot)
         val activePointerX = activePointerRoot?.x
         val edgeDirection = when {
-            !isAnyDragActive || activePointerX == null -> 0
+            !isAnyDragActive || activePointerX == null || isOverSwipeableDock -> 0
             activePointerX <= edgeThresholdPx -> -1
             activePointerX >= screenWidthPx - edgeThresholdPx -> 1
             else -> 0
@@ -446,12 +449,14 @@ fun HomeScreen(
                     loadIcon = loadIcon,
                     onAppClick = onAppClick,
                     onPinnedShortcutClick = onPinnedShortcutClick,
+                    swipeableDockPagesEnabled = settings.swipeableDockPagesEnabled,
+                    dockPageCount = settings.dockPageCount,
                     isDarkTheme = isDarkTheme,
                     hapticFeedbackEnabled = hapticFeedbackEnabled,
                     modifier = Modifier.padding(horizontal = horizontalPadding)
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (settings.swipeableDockPagesEnabled) 10.dp else 16.dp))
             }
 
             SearchPill(

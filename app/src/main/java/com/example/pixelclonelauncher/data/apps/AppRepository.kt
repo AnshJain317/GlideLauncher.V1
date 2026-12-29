@@ -6,6 +6,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -111,6 +116,7 @@ class AppRepository(
     private fun handlePackageChange(packageName: String?) {
         if (!packageName.isNullOrBlank()) {
             iconCache.evictPackage(packageName)
+            com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer.evictPackage(packageName)
         }
         scheduleReload()
     }
@@ -127,6 +133,71 @@ class AppRepository(
 
     /** Fast non-blocking memory cache lookup. */
     fun getCachedIcon(app: AppInfo): AppIconSet? = iconCache.getCached(app.componentKey)
+
+    /**
+     * Returns the raw unbadged icon drawable for themed monochrome icon rendering.
+     * Prefers an unwrapped [AdaptiveIconDrawable] that exposes a native API 33+ `monochrome`
+     * layer (checking `LauncherActivityInfo.getIcon`, `PackageManager.getActivityIcon`, and
+     * `PackageManager.getApplicationIcon` and recursively unwrapping wrappers).
+     */
+    fun getRawIconDrawable(app: AppInfo): Drawable? {
+        val densityDpi = appContext.resources.displayMetrics.densityDpi
+        val info = activityInfoMap[app.componentKey]
+        val fromLauncherInfo = info?.let { runCatching { it.getIcon(densityDpi) }.getOrNull() }
+        val unwrappedFromLauncher = findBestAdaptiveDrawable(fromLauncherInfo)
+        if (unwrappedFromLauncher != null && hasNativeMonochrome(unwrappedFromLauncher)) {
+            return unwrappedFromLauncher
+        }
+
+        val fromActivityPm = runCatching {
+            packageManager.getActivityIcon(app.componentName)
+        }.getOrNull()
+        val unwrappedFromActivity = findBestAdaptiveDrawable(fromActivityPm)
+        if (unwrappedFromActivity != null && hasNativeMonochrome(unwrappedFromActivity)) {
+            return unwrappedFromActivity
+        }
+
+        val fromAppPm = runCatching {
+            packageManager.getApplicationIcon(app.packageName)
+        }.getOrNull()
+        val unwrappedFromApp = findBestAdaptiveDrawable(fromAppPm)
+        if (unwrappedFromApp != null && hasNativeMonochrome(unwrappedFromApp)) {
+            return unwrappedFromApp
+        }
+
+        return unwrappedFromLauncher
+            ?: unwrappedFromActivity
+            ?: unwrappedFromApp
+            ?: fromLauncherInfo
+            ?: fromActivityPm
+            ?: fromAppPm
+    }
+
+    private fun hasNativeMonochrome(drawable: AdaptiveIconDrawable): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && drawable.monochrome != null
+
+    private fun findBestAdaptiveDrawable(drawable: Drawable?, depth: Int = 0): AdaptiveIconDrawable? {
+        if (drawable == null || depth > 5) return null
+        if (drawable is AdaptiveIconDrawable) return drawable
+        if (drawable is InsetDrawable) {
+            return findBestAdaptiveDrawable(drawable.drawable, depth + 1)
+        }
+        if (drawable is DrawableWrapper) {
+            return findBestAdaptiveDrawable(drawable.drawable, depth + 1)
+        }
+        if (drawable is LayerDrawable) {
+            var fallback: AdaptiveIconDrawable? = null
+            for (i in 0 until drawable.numberOfLayers) {
+                val found = findBestAdaptiveDrawable(drawable.getDrawable(i), depth + 1)
+                if (found != null) {
+                    if (hasNativeMonochrome(found)) return found
+                    if (fallback == null) fallback = found
+                }
+            }
+            return fallback
+        }
+        return null
+    }
 
     /** Loads an app icon off the main thread and stores it in [iconCache]. */
     suspend fun loadIcon(app: AppInfo): AppIconSet? {

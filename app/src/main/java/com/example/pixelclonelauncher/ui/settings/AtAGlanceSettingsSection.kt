@@ -75,7 +75,7 @@ data class AtAGlanceSettingsActions(
     val onSetTextTone: (AtAGlanceTextTone) -> Unit,
     val onSetGreetingEnabled: (Boolean) -> Unit,
     val onSetGreetingUserName: (String) -> Unit,
-    val onSetGreetingAsDefaultFirst: (Boolean) -> Unit,
+    val onSetShowTimeInAtAGlance: (Boolean) -> Unit,
     val onRefreshWeather: () -> Unit,
     val onSaveManualCity: (String) -> Unit,
     val onClearManualCity: () -> Unit,
@@ -112,7 +112,7 @@ fun LazyListScope.atAGlanceSettingsItems(
     actions: AtAGlanceSettingsActions
 ) {
     item(key = "glance_master") {
-        SettingsSectionHeader("Display & Greeting")
+        SettingsSectionHeader("Primary Card (Greeting, Date, Time & Weather)")
         DisplayAndGreetingCard(settings = settings, actions = actions)
     }
 
@@ -121,14 +121,14 @@ fun LazyListScope.atAGlanceSettingsItems(
         PermissionsAndWeatherCard(settings = settings, actions = actions)
     }
 
-    item(key = "glance_smart_cards") {
-        SettingsSectionHeader("Smart Cards")
-        SmartCardsConfigCard(settings = settings, actions = actions)
+    item(key = "glance_hydration") {
+        SettingsSectionHeader("Hydration Card (2nd Card)")
+        HydrationConfigCard(settings = settings, actions = actions)
     }
 
-    item(key = "glance_hydration") {
-        SettingsSectionHeader("Hydration Tracker")
-        HydrationConfigCard(settings = settings, actions = actions)
+    item(key = "glance_smart_cards") {
+        SettingsSectionHeader("Active Cards (Shown Only When In Use)")
+        SmartCardsConfigCard(settings = settings, actions = actions)
     }
 
     item(key = "glance_demo") {
@@ -179,8 +179,8 @@ private fun DisplayAndGreetingCard(
         }
         SmallDivider()
         SettingsSwitchRow(
-            title = "Personalized Greeting",
-            subtitle = "Time-of-day greeting with compact weather, hydration & battery stats",
+            title = "Show greeting headline",
+            subtitle = "Shows Good morning/afternoon/evening above Date, Time & Weather",
             checked = settings.greetingEnabled,
             onCheckedChange = actions.onSetGreetingEnabled
         )
@@ -221,15 +221,15 @@ private fun DisplayAndGreetingCard(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                SettingsSwitchRow(
-                    title = "Show Greeting as default first card",
-                    subtitle = "Places Greeting ahead of Date & Weather when no urgent card is active",
-                    checked = settings.greetingAsDefaultFirst,
-                    onCheckedChange = actions.onSetGreetingAsDefaultFirst
-                )
             }
         }
+        SmallDivider()
+        SettingsSwitchRow(
+            title = "Show live time",
+            subtitle = "Displays live clock next to Date & Weather on the primary card",
+            checked = settings.showTimeInAtAGlance,
+            onCheckedChange = actions.onSetShowTimeInAtAGlance
+        )
     }
 }
 
@@ -420,15 +420,15 @@ private fun SmartCardsConfigCard(
 ) {
     SettingsCardGroup {
         SettingsSwitchRow(
-            title = "Date & Weather",
-            subtitle = "Resting date header with Open-Meteo temperature",
+            title = "Show Weather on primary card",
+            subtitle = "Open-Meteo icon & temperature inline beside Date & Time",
             checked = settings.glanceWeatherEnabled,
             onCheckedChange = actions.onSetWeatherEnabled
         )
         SmallDivider()
         SettingsSwitchRow(
             title = "Music Now Playing",
-            subtitle = "Inline Play/Pause and Next via MediaSession",
+            subtitle = "Shown only while actively playing (or paused with live notification)",
             checked = settings.glanceMusicEnabled,
             onCheckedChange = actions.onSetMusicEnabled
         )
@@ -513,7 +513,7 @@ private fun SmartCardsConfigCard(
         SmallDivider()
         SettingsSwitchRow(
             title = "Upcoming Alarms",
-            subtitle = "Next scheduled alarm with countdown",
+            subtitle = "Shown only when a real alarm is set in Clock",
             checked = settings.glanceAlarmEnabled,
             onCheckedChange = actions.onSetAlarmEnabled
         )
@@ -595,8 +595,8 @@ private fun HydrationConfigCard(
 
     SettingsCardGroup {
         SettingsSwitchRow(
-            title = "Enable Hydration Tracker",
-            subtitle = "Daily water intake tracker & smart reminders",
+            title = "Show Hydration card",
+            subtitle = "Dedicated 2nd swipeable card with inline +1 & 15m snooze",
             checked = settings.hydrationEnabled,
             onCheckedChange = actions.onSetHydrationEnabled
         )
@@ -725,13 +725,7 @@ private fun HydrationConfigCard(
                 )
             }
         }
-        SmallDivider()
-        SettingsSwitchRow(
-            title = "Always keep swipeable card",
-            subtitle = "Keep Hydration progress card visible even when not overdue",
-            checked = settings.hydrationAlwaysShowCard,
-            onCheckedChange = actions.onSetHydrationAlwaysShow
-        )
+        Spacer(modifier = Modifier.height(6.dp))
     }
 }
 

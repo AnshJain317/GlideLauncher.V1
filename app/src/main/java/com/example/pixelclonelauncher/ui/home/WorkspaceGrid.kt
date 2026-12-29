@@ -417,7 +417,7 @@ fun WorkspaceGrid(
                                     labelOverride = item.customLabel,
                                     shortcutIconOverride = shortcutIcon,
                                     labelFontScale = labelFontScale,
-                                    iconSize = (56 * iconSizeScale).dp,
+                                    iconSize = ((if (columns >= 5) 50f else 56f) * iconSizeScale).dp,
                                     showLabel = !hideHomeAppLabels,
                                     overWallpaper = true,
                                     isExternalLongPressed = isLongPressed,
@@ -490,7 +490,7 @@ fun WorkspaceGrid(
                                     },
                                     showLabel = !hideHomeAppLabels,
                                     overWallpaper = true,
-                                    iconSizeScale = iconSizeScale,
+                                    iconSizeScale = iconSizeScale * (if (columns >= 5) 50f / 56f else 1f),
                                     labelFontScale = labelFontScale,
                                     isExternalLongPressed = isLongPressed,
                                     hapticFeedbackEnabled = hapticFeedbackEnabled

@@ -14,12 +14,12 @@ enum class SettingsCategory(
 ) {
     GENERAL_THEMING(
         title = "General & Theming",
-        subtitle = "Haptics, status bar icons, icon packs & shapes",
+        subtitle = "Themed icons, haptics, status bar & icon packs",
         iconRes = R.drawable.ic_palette
     ),
     HOME_SCREEN(
         title = "Home screen",
-        subtitle = "Grid layout, icon size, labels & desktop lock",
+        subtitle = "Grid layout, badges, icon size & desktop lock",
         iconRes = R.drawable.ic_home
     ),
     AT_A_GLANCE(
@@ -29,7 +29,7 @@ enum class SettingsCategory(
     ),
     DOCK(
         title = "Dock",
-        subtitle = "Visibility, icon count, search provider & shortcut",
+        subtitle = "Visibility, icon count, pages & search provider",
         iconRes = R.drawable.ic_dock
     ),
     APP_DRAWER(

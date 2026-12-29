@@ -56,6 +56,14 @@ class LauncherPreferencesDataStore(context: Context) {
                 .coerceIn(MIN_OPACITY, MAX_OPACITY),
             searchPillShortcut = SearchPillShortcut.fromStorageValue(prefs[KEY_SEARCH_PILL_SHORTCUT]),
             searchBarProvider = SearchBarProvider.fromStorageValue(prefs[KEY_SEARCH_BAR_PROVIDER]),
+            swipeableDockPagesEnabled = prefs[KEY_SWIPEABLE_DOCK_PAGES_ENABLED] ?: false,
+            dockPageCount = (prefs[KEY_DOCK_PAGE_COUNT] ?: 2).coerceIn(2, 3),
+            notificationBadgeStyle = NotificationBadgeStyle.fromStorageValue(prefs[KEY_NOTIFICATION_BADGE_STYLE]),
+            showBadgesInAppDrawer = prefs[KEY_SHOW_BADGES_IN_APP_DRAWER] ?: true,
+            showNotificationPreviewInPopup = prefs[KEY_SHOW_NOTIFICATION_PREVIEW_IN_POPUP] ?: true,
+            themedIconsEnabled = prefs[KEY_THEMED_ICONS_ENABLED] ?: false,
+            themedIconsInAppDrawer = prefs[KEY_THEMED_ICONS_IN_APP_DRAWER] ?: false,
+            themedIconFallbackEnabled = prefs[KEY_THEMED_ICON_FALLBACK_ENABLED] ?: true,
             showAtAGlance = prefs[KEY_SHOW_AT_A_GLANCE] ?: true,
             hideHomeAppLabels = prefs[KEY_HIDE_HOME_APP_LABELS] ?: false,
             homeGridColumns = prefs[KEY_HOME_GRID_COLUMNS] ?: 4,
@@ -79,6 +87,7 @@ class LauncherPreferencesDataStore(context: Context) {
             greetingEnabled = prefs[KEY_GREETING_ENABLED] ?: true,
             greetingUserName = prefs[KEY_GREETING_USER_NAME] ?: "",
             greetingAsDefaultFirst = prefs[KEY_GREETING_AS_DEFAULT_FIRST] ?: false,
+            showTimeInAtAGlance = prefs[KEY_SHOW_TIME_IN_AT_A_GLANCE] ?: true,
             weatherManualCity = prefs[KEY_WEATHER_MANUAL_CITY] ?: "",
             weatherLat = prefs[KEY_WEATHER_LAT] ?: 0.0,
             weatherLon = prefs[KEY_WEATHER_LON] ?: 0.0,
@@ -187,6 +196,40 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_SEARCH_BAR_PROVIDER] = provider.storageValue }
     }
 
+    suspend fun setSwipeableDockPagesEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_SWIPEABLE_DOCK_PAGES_ENABLED] = enabled }
+    }
+
+    suspend fun setDockPageCount(count: Int) {
+        dataStore.edit { it[KEY_DOCK_PAGE_COUNT] = count.coerceIn(2, 3) }
+    }
+
+    // Notification Badges (M4B)
+    suspend fun setNotificationBadgeStyle(style: NotificationBadgeStyle) {
+        dataStore.edit { it[KEY_NOTIFICATION_BADGE_STYLE] = style.storageValue }
+    }
+
+    suspend fun setShowBadgesInAppDrawer(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_BADGES_IN_APP_DRAWER] = show }
+    }
+
+    suspend fun setShowNotificationPreviewInPopup(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_NOTIFICATION_PREVIEW_IN_POPUP] = show }
+    }
+
+    // Material You Themed Icons (M4B)
+    suspend fun setThemedIconsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_THEMED_ICONS_ENABLED] = enabled }
+    }
+
+    suspend fun setThemedIconsInAppDrawer(enabled: Boolean) {
+        dataStore.edit { it[KEY_THEMED_ICONS_IN_APP_DRAWER] = enabled }
+    }
+
+    suspend fun setThemedIconFallbackEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_THEMED_ICON_FALLBACK_ENABLED] = enabled }
+    }
+
     suspend fun setShowAtAGlance(show: Boolean) {
         dataStore.edit { it[KEY_SHOW_AT_A_GLANCE] = show }
     }
@@ -272,6 +315,10 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setGreetingAsDefaultFirst(asFirst: Boolean) {
         dataStore.edit { it[KEY_GREETING_AS_DEFAULT_FIRST] = asFirst }
+    }
+
+    suspend fun setShowTimeInAtAGlance(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_TIME_IN_AT_A_GLANCE] = show }
     }
 
     suspend fun saveWeatherManualLocation(city: String, lat: Double, lon: Double) {
@@ -543,6 +590,16 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_DOCK_BACKGROUND_OPACITY = floatPreferencesKey("dock_background_opacity")
         private val KEY_SEARCH_PILL_SHORTCUT = stringPreferencesKey("search_pill_shortcut")
         private val KEY_SEARCH_BAR_PROVIDER = stringPreferencesKey("search_bar_provider")
+        private val KEY_SWIPEABLE_DOCK_PAGES_ENABLED = booleanPreferencesKey("swipeable_dock_pages_enabled")
+        private val KEY_DOCK_PAGE_COUNT = intPreferencesKey("dock_page_count")
+        // Notification Badges (M4B)
+        private val KEY_NOTIFICATION_BADGE_STYLE = stringPreferencesKey("notification_badge_style")
+        private val KEY_SHOW_BADGES_IN_APP_DRAWER = booleanPreferencesKey("show_badges_in_app_drawer")
+        private val KEY_SHOW_NOTIFICATION_PREVIEW_IN_POPUP = booleanPreferencesKey("show_notification_preview_in_popup")
+        // Material You Themed Icons (M4B)
+        private val KEY_THEMED_ICONS_ENABLED = booleanPreferencesKey("themed_icons_enabled")
+        private val KEY_THEMED_ICONS_IN_APP_DRAWER = booleanPreferencesKey("themed_icons_in_app_drawer")
+        private val KEY_THEMED_ICON_FALLBACK_ENABLED = booleanPreferencesKey("themed_icon_fallback_enabled")
         private val KEY_SHOW_AT_A_GLANCE = booleanPreferencesKey("show_at_a_glance")
         private val KEY_HIDE_HOME_APP_LABELS = booleanPreferencesKey("hide_home_app_labels")
         private val KEY_HOME_GRID_COLUMNS = intPreferencesKey("home_grid_columns")
@@ -571,6 +628,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_GREETING_ENABLED = booleanPreferencesKey("greeting_enabled")
         private val KEY_GREETING_USER_NAME = stringPreferencesKey("greeting_user_name")
         private val KEY_GREETING_AS_DEFAULT_FIRST = booleanPreferencesKey("greeting_as_default_first")
+        private val KEY_SHOW_TIME_IN_AT_A_GLANCE = booleanPreferencesKey("show_time_in_at_a_glance")
         private val KEY_WEATHER_MANUAL_CITY = stringPreferencesKey("weather_manual_city")
         private val KEY_WEATHER_LAT = doublePreferencesKey("weather_lat")
         private val KEY_WEATHER_LON = doublePreferencesKey("weather_lon")

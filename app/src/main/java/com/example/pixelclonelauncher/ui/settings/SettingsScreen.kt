@@ -1,6 +1,22 @@
 package com.example.pixelclonelauncher.ui.settings
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.pixelclonelauncher.data.apps.AppIconSet
+import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService
+import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
+import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.rememberThemedIcon
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -9,6 +25,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +104,17 @@ import kotlin.math.roundToInt
         onSetDockBackgroundOpacity: (Float) -> Unit,
         onSetSearchPillShortcut: (SearchPillShortcut) -> Unit,
         onSetSearchBarProvider: (SearchBarProvider) -> Unit,
+        onSetSwipeableDockPagesEnabled: (Boolean) -> Unit = {},
+        onSetDockPageCount: (Int) -> Unit = {},
+        onSetNotificationBadgeStyle: (NotificationBadgeStyle) -> Unit = {},
+        onSetShowBadgesInAppDrawer: (Boolean) -> Unit = {},
+        onSetShowNotificationPreviewInPopup: (Boolean) -> Unit = {},
+        onSetThemedIconsEnabled: (Boolean) -> Unit = {},
+        onSetThemedIconsInAppDrawer: (Boolean) -> Unit = {},
+        onSetThemedIconFallbackEnabled: (Boolean) -> Unit = {},
+        previewApps: List<AppInfo> = emptyList(),
+        getCachedIcon: (AppInfo) -> AppIconSet? = { null },
+        loadIcon: suspend (AppInfo) -> AppIconSet? = { null },
         onSetSwipeDownGesture: (SwipeDownGesture) -> Unit,
         onSetDoubleTapGesture: (DoubleTapGesture) -> Unit,
         onSetShowAtAGlance: (Boolean) -> Unit,
@@ -139,6 +168,14 @@ import kotlin.math.roundToInt
         onSetDockIconCount,
         onSetShowDockBackground,
         onSetDockBackgroundOpacity,
+        onSetSwipeableDockPagesEnabled,
+        onSetDockPageCount,
+        onSetNotificationBadgeStyle,
+        onSetShowBadgesInAppDrawer,
+        onSetShowNotificationPreviewInPopup,
+        onSetThemedIconsEnabled,
+        onSetThemedIconsInAppDrawer,
+        onSetThemedIconFallbackEnabled,
         onSetShowAtAGlance,
         onSetHideHomeLabels,
         onSetHomeGridColumns,
@@ -166,6 +203,14 @@ import kotlin.math.roundToInt
             onSetDockIconCount = onSetDockIconCount,
             onSetShowDockBackground = onSetShowDockBackground,
             onSetDockBackgroundOpacity = onSetDockBackgroundOpacity,
+            onSetSwipeableDockPagesEnabled = onSetSwipeableDockPagesEnabled,
+            onSetDockPageCount = onSetDockPageCount,
+            onSetNotificationBadgeStyle = onSetNotificationBadgeStyle,
+            onSetShowBadgesInAppDrawer = onSetShowBadgesInAppDrawer,
+            onSetShowNotificationPreviewInPopup = onSetShowNotificationPreviewInPopup,
+            onSetThemedIconsEnabled = onSetThemedIconsEnabled,
+            onSetThemedIconsInAppDrawer = onSetThemedIconsInAppDrawer,
+            onSetThemedIconFallbackEnabled = onSetThemedIconFallbackEnabled,
             onOpenShortcutPicker = { showShortcutDialog = true },
             onOpenSearchProviderPicker = { showSearchProviderDialog = true },
             onOpenSwipeDownPicker = { showSwipeDownDialog = true },
@@ -286,14 +331,17 @@ import kotlin.math.roundToInt
                             )
                         }
                     } else {
-                        SettingsCategoryDetail(
-                            category = category,
-                            settings = settings,
-                            isSystemBlurSupported = isSystemBlurSupported,
-                            actions = actions,
-                            glanceActions = glanceActions,
-                            bottomPadding = bottomInsetDp
-                        )
+                            SettingsCategoryDetail(
+                                category = category,
+                                settings = settings,
+                                isSystemBlurSupported = isSystemBlurSupported,
+                                actions = actions,
+                                glanceActions = glanceActions,
+                                previewApps = previewApps,
+                                getCachedIcon = getCachedIcon,
+                                loadIcon = loadIcon,
+                                bottomPadding = bottomInsetDp
+                            )
                     }
                 }
             }
@@ -493,8 +541,16 @@ private fun SettingsCategoryDetail(
     isSystemBlurSupported: Boolean,
     actions: SettingsActions,
     glanceActions: AtAGlanceSettingsActions,
+    previewApps: List<AppInfo>,
+    getCachedIcon: (AppInfo) -> AppIconSet?,
+    loadIcon: suspend (AppInfo) -> AppIconSet?,
     bottomPadding: androidx.compose.ui.unit.Dp
 ) {
+    val context = LocalContext.current
+    val hasNotificationAccess = remember(category, settings.notificationBadgeStyle) {
+        LauncherNotificationListenerService.isNotificationAccessEnabled(context)
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -509,6 +565,26 @@ private fun SettingsCategoryDetail(
     ) {
         when (category) {
             SettingsCategory.GENERAL_THEMING -> {
+                item { SettingsSectionHeader("Themed Icons") }
+                item {
+                    ThemedIconPreviewCard(
+                        previewApps = previewApps,
+                        themedEnabled = settings.themedIconsEnabled,
+                        fallbackEnabled = settings.themedIconFallbackEnabled,
+                        getCachedIcon = getCachedIcon,
+                        loadIcon = loadIcon,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.THEMED_ICONS, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.THEMED_ICONS_DRAWER, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.THEMED_ICONS_FALLBACK, settings, isSystemBlurSupported, actions)
+                    }
+                }
                 item { SettingsSectionHeader("System & Feedback") }
                 item {
                     SettingsCardGroup {
@@ -523,8 +599,6 @@ private fun SettingsCategoryDetail(
                         SettingsPlaceholderRow("Accent color source", "Dynamic / Wallpaper / Custom", "M5")
                         SettingRowDivider()
                         SettingsPlaceholderRow("Icon pack", "Load third-party icon packs", "M5")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Themed monochrome icons", "Off / Home only / Home + Drawer", "M5")
                         SettingRowDivider()
                         SettingsPlaceholderRow("Icon & folder shapes", "20+ adaptive shapes", "M5")
                         SettingRowDivider()
@@ -542,6 +616,30 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.SHOW_AT_A_GLANCE, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.HIDE_HOME_LABELS, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Notification Dots") }
+                item {
+                    SettingsCardGroup {
+                        if (!hasNotificationAccess) {
+                            NotificationAccessPromptRow(
+                                onOpenSettings = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                            SettingRowDivider()
+                        }
+                        RenderSettingEntry(SettingId.NOTIFICATION_BADGE_STYLE, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SHOW_BADGES_IN_DRAWER, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.SHOW_NOTIFICATION_PREVIEW, settings, isSystemBlurSupported, actions)
                     }
                 }
                 item { SettingsSectionHeader("Icons & Scaling") }
@@ -585,6 +683,12 @@ private fun SettingsCategoryDetail(
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.DOCK_ICON_COUNT, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
+                        RenderSettingEntry(SettingId.SWIPEABLE_DOCK_PAGES, settings, isSystemBlurSupported, actions)
+                        if (settings.swipeableDockPagesEnabled) {
+                            SettingRowDivider()
+                            RenderSettingEntry(SettingId.DOCK_PAGE_COUNT, settings, isSystemBlurSupported, actions)
+                        }
+                        SettingRowDivider()
                         RenderSettingEntry(SettingId.SHOW_DOCK_BACKGROUND, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.DOCK_BACKGROUND_OPACITY, settings, isSystemBlurSupported, actions)
@@ -592,12 +696,6 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.SEARCH_BAR_PROVIDER, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.SEARCH_PILL_SHORTCUT, settings, isSystemBlurSupported, actions)
-                    }
-                }
-                item { SettingsSectionHeader("Upcoming") }
-                item {
-                    SettingsCardGroup {
-                        SettingsPlaceholderRow("Swipeable dock pages", "Multiple dock rows", "M4")
                     }
                 }
             }
@@ -792,6 +890,65 @@ private fun RenderSettingEntry(
             onOptionSelected = actions.onSetDockIconCount
         )
 
+        SettingId.SWIPEABLE_DOCK_PAGES -> SettingsSwitchRow(
+            title = "Swipeable dock pages",
+            subtitle = "Swipe horizontally across multiple Dock icon rows",
+            checked = settings.swipeableDockPagesEnabled,
+            onCheckedChange = actions.onSetSwipeableDockPagesEnabled
+        )
+
+        SettingId.DOCK_PAGE_COUNT -> SettingsSegmentedRow(
+            title = "Dock pages",
+            subtitle = "Items on hidden pages stay safely preserved",
+            options = listOf(2, 3),
+            selectedOption = settings.dockPageCount,
+            onOptionSelected = actions.onSetDockPageCount
+        )
+
+        SettingId.NOTIFICATION_BADGE_STYLE -> NotificationBadgeStyleRow(
+            selected = settings.notificationBadgeStyle,
+            onSelect = actions.onSetNotificationBadgeStyle
+        )
+
+        SettingId.SHOW_BADGES_IN_DRAWER -> SettingsSwitchRow(
+            title = "Show in App Drawer",
+            subtitle = "Display unread dots or counts on drawer icons",
+            checked = settings.showBadgesInAppDrawer,
+            enabled = settings.notificationBadgeStyle != NotificationBadgeStyle.OFF,
+            onCheckedChange = actions.onSetShowBadgesInAppDrawer
+        )
+
+        SettingId.SHOW_NOTIFICATION_PREVIEW -> SettingsSwitchRow(
+            title = "Notification preview in popup",
+            subtitle = "Show latest notification when long-pressing an app",
+            checked = settings.showNotificationPreviewInPopup,
+            enabled = settings.notificationBadgeStyle != NotificationBadgeStyle.OFF,
+            onCheckedChange = actions.onSetShowNotificationPreviewInPopup
+        )
+
+        SettingId.THEMED_ICONS -> SettingsSwitchRow(
+            title = "Themed icons",
+            subtitle = "Tint icons to match your Material You wallpaper palette",
+            checked = settings.themedIconsEnabled,
+            onCheckedChange = actions.onSetThemedIconsEnabled
+        )
+
+        SettingId.THEMED_ICONS_DRAWER -> SettingsSwitchRow(
+            title = "Apply in App Drawer",
+            subtitle = "Default is Home & Dock only (stock Pixel parity)",
+            checked = settings.themedIconsInAppDrawer,
+            enabled = settings.themedIconsEnabled,
+            onCheckedChange = actions.onSetThemedIconsInAppDrawer
+        )
+
+        SettingId.THEMED_ICONS_FALLBACK -> SettingsSwitchRow(
+            title = "Generate for unsupported apps",
+            subtitle = "Create cohesive monochrome icons for apps without native layers",
+            checked = settings.themedIconFallbackEnabled,
+            enabled = settings.themedIconsEnabled,
+            onCheckedChange = actions.onSetThemedIconFallbackEnabled
+        )
+
         SettingId.SHOW_DOCK_BACKGROUND -> SettingsSwitchRow(
             title = "Show Dock Background",
             subtitle = "Add a tinted frosted backdrop behind pinned dock icons",
@@ -951,6 +1108,14 @@ private data class SettingsActions(
     val onSetDockIconCount: (Int) -> Unit,
     val onSetShowDockBackground: (Boolean) -> Unit,
     val onSetDockBackgroundOpacity: (Float) -> Unit,
+    val onSetSwipeableDockPagesEnabled: (Boolean) -> Unit,
+    val onSetDockPageCount: (Int) -> Unit,
+    val onSetNotificationBadgeStyle: (NotificationBadgeStyle) -> Unit,
+    val onSetShowBadgesInAppDrawer: (Boolean) -> Unit,
+    val onSetShowNotificationPreviewInPopup: (Boolean) -> Unit,
+    val onSetThemedIconsEnabled: (Boolean) -> Unit,
+    val onSetThemedIconsInAppDrawer: (Boolean) -> Unit,
+    val onSetThemedIconFallbackEnabled: (Boolean) -> Unit,
     val onOpenShortcutPicker: () -> Unit,
     val onOpenSearchProviderPicker: () -> Unit,
     val onOpenSwipeDownPicker: () -> Unit,
@@ -983,6 +1148,14 @@ private enum class SettingId {
     HIDE_DRAWER_LABELS,
     SHOW_DOCK,
     DOCK_ICON_COUNT,
+    SWIPEABLE_DOCK_PAGES,
+    DOCK_PAGE_COUNT,
+    NOTIFICATION_BADGE_STYLE,
+    SHOW_BADGES_IN_DRAWER,
+    SHOW_NOTIFICATION_PREVIEW,
+    THEMED_ICONS,
+    THEMED_ICONS_DRAWER,
+    THEMED_ICONS_FALLBACK,
     SHOW_DOCK_BACKGROUND,
     DOCK_BACKGROUND_OPACITY,
     SEARCH_PILL_SHORTCUT,
@@ -1079,6 +1252,62 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "Dock icon count",
         "Pinned icons above bottom search pill",
         "dock count slots 4 5 6 icons"
+    ),
+    SearchableSettingEntry(
+        SettingId.SWIPEABLE_DOCK_PAGES,
+        SettingsCategory.DOCK,
+        "Swipeable dock pages",
+        "Multiple swipeable Dock rows",
+        "dock swipeable pages multi page rows"
+    ),
+    SearchableSettingEntry(
+        SettingId.DOCK_PAGE_COUNT,
+        SettingsCategory.DOCK,
+        "Dock pages",
+        "Choose 2 or 3 Dock pages",
+        "dock page count 2 3"
+    ),
+    SearchableSettingEntry(
+        SettingId.NOTIFICATION_BADGE_STYLE,
+        SettingsCategory.HOME_SCREEN,
+        "Notification badge style",
+        "Off, Dot, or Count badges on icons",
+        "notification dot badge count unread"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_BADGES_IN_DRAWER,
+        SettingsCategory.HOME_SCREEN,
+        "Show badges in App Drawer",
+        "Unread dots or counts on drawer apps",
+        "notification badge app drawer"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_NOTIFICATION_PREVIEW,
+        SettingsCategory.HOME_SCREEN,
+        "Notification preview in popup",
+        "Live notification card when long-pressing an app",
+        "notification preview long press popup"
+    ),
+    SearchableSettingEntry(
+        SettingId.THEMED_ICONS,
+        SettingsCategory.GENERAL_THEMING,
+        "Themed icons",
+        "Material You monochrome icons on Home & Dock",
+        "themed icons monochrome material you palette"
+    ),
+    SearchableSettingEntry(
+        SettingId.THEMED_ICONS_DRAWER,
+        SettingsCategory.GENERAL_THEMING,
+        "Apply themed icons in App Drawer",
+        "Optionally theme icons inside App Drawer",
+        "themed icons app drawer"
+    ),
+    SearchableSettingEntry(
+        SettingId.THEMED_ICONS_FALLBACK,
+        SettingsCategory.GENERAL_THEMING,
+        "Generate themed icons for unsupported apps",
+        "Cohesive monochrome fallback for third-party apps",
+        "themed icons fallback monochrome unsupported"
     ),
     SearchableSettingEntry(
         SettingId.SHOW_DOCK_BACKGROUND,
@@ -1228,3 +1457,213 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "backup restore export import json"
     )
 )
+
+@Composable
+private fun NotificationBadgeStyleRow(
+    selected: NotificationBadgeStyle,
+    onSelect: (NotificationBadgeStyle) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Text(
+            text = "Badge style",
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Unread dots or pill counts on Home, Dock, Folders & Drawer",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            NotificationBadgeStyle.entries.forEach { option ->
+                val isSelected = option == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                        )
+                        .padding(vertical = 8.dp)
+                        .let { mod ->
+                            mod.then(
+                                Modifier.clickableNoRipple { onSelect(option) }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = option.displayName,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationAccessPromptRow(
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_notifications),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Notification access off",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Enable to show live dots, counts & previews",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        TextButton(onClick = onOpenSettings) {
+            Text("Enable")
+        }
+    }
+}
+
+@Composable
+private fun ThemedIconPreviewCard(
+    previewApps: List<AppInfo>,
+    themedEnabled: Boolean,
+    fallbackEnabled: Boolean,
+    getCachedIcon: (AppInfo) -> AppIconSet?,
+    loadIcon: suspend (AppInfo) -> AppIconSet?,
+    modifier: Modifier = Modifier
+) {
+    val config = LocalThemedIconConfig.current
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (themedEnabled) {
+                    if (fallbackEnabled) "Live preview • Material You + fallback"
+                    else "Live preview • Native monochrome only"
+                } else {
+                    "Live preview • Full color icons"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (previewApps.isEmpty()) {
+                    repeat(4) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        )
+                    }
+                } else {
+                    previewApps.take(5).forEach { app ->
+                        var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
+                        LaunchedEffect(app.componentKey) {
+                            if (iconSet == null) {
+                                iconSet = loadIcon(app)
+                            }
+                        }
+                        val themedBitmap = rememberThemedIcon(
+                            app = app,
+                            enabled = themedEnabled && config.enabled,
+                            sizePx = 128
+                        )
+                        val displayBitmap = if (themedEnabled) (themedBitmap ?: iconSet?.icon) else iconSet?.icon
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.width(56.dp)
+                        ) {
+                            if (displayBitmap != null) {
+                                Image(
+                                    bitmap = displayBitmap,
+                                    contentDescription = app.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .aspectRatio(1f)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                )
+                            }
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
+    this.clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = onClick
+    )

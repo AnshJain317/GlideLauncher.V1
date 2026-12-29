@@ -21,29 +21,43 @@ import java.time.ZonedDateTime
 @Immutable
 sealed interface GlanceCardModel {
     val stableKey: String
-    val isUrgent: Boolean get() = false
 
-    data class MapsNavigation(val data: MapsNavigationGlanceState) : GlanceCardModel {
-        override val stableKey = "maps_nav"
-        override val isUrgent = true
+    /**
+     * Unified resting primary card (ALWAYS index 0):
+     * Greeting + Date + live Time + Weather (NO Hydration, NO Battery).
+     */
+    data class Primary(
+        val showGreeting: Boolean,
+        val userName: String,
+        val showTime: Boolean,
+        val weather: WeatherGlanceState?,
+        val weatherEnabled: Boolean,
+        val useFahrenheit: Boolean
+    ) : GlanceCardModel {
+        override val stableKey = "primary_glance"
+    }
+
+    /**
+     * Dedicated Hydration card (strictly index 1 when hydration tracker is enabled).
+     */
+    data class Hydration(
+        val data: HydrationGlanceState,
+        val isDue: Boolean,
+        val isDemo: Boolean
+    ) : GlanceCardModel {
+        override val stableKey = "hydration_card"
     }
 
     data class TorchOn(val isDemo: Boolean) : GlanceCardModel {
         override val stableKey = "torch_on"
-        override val isUrgent = true
+    }
+
+    data class MapsNavigation(val data: MapsNavigationGlanceState) : GlanceCardModel {
+        override val stableKey = "maps_nav"
     }
 
     data class LiveDelivery(val data: DeliveryGlanceState) : GlanceCardModel {
         override val stableKey = "delivery_${data.key}"
-        override val isUrgent = true
-    }
-
-    data class CalendarEvent(val data: CalendarGlanceState, val isImminent: Boolean) : GlanceCardModel {
-        override val stableKey = "calendar_${data.eventId}"
-    }
-
-    data class HydrationDue(val data: HydrationGlanceState, val isDemo: Boolean) : GlanceCardModel {
-        override val stableKey = "hydration_due"
     }
 
     data class MusicNowPlaying(val data: MusicGlanceState) : GlanceCardModel {
@@ -54,6 +68,10 @@ sealed interface GlanceCardModel {
         override val stableKey = "alarm_upcoming"
     }
 
+    data class CalendarEvent(val data: CalendarGlanceState) : GlanceCardModel {
+        override val stableKey = "calendar_${data.eventId}"
+    }
+
     enum class BatteryAlertKind { LOW, CHARGING, FULL }
 
     data class BatteryAlert(
@@ -61,29 +79,6 @@ sealed interface GlanceCardModel {
         val state: BatteryGlanceState
     ) : GlanceCardModel {
         override val stableKey = "battery_${kind.name}"
-    }
-
-    data class DateAndWeather(
-        val weather: WeatherGlanceState?,
-        val weatherEnabled: Boolean,
-        val useFahrenheit: Boolean
-    ) : GlanceCardModel {
-        override val stableKey = "date_weather"
-    }
-
-    data class Greeting(
-        val userName: String,
-        val weather: WeatherGlanceState?,
-        val weatherEnabled: Boolean,
-        val useFahrenheit: Boolean,
-        val hydration: HydrationGlanceState?,
-        val batteryLevel: Int
-    ) : GlanceCardModel {
-        override val stableKey = "personalized_greeting"
-    }
-
-    data class HydrationProgress(val data: HydrationGlanceState) : GlanceCardModel {
-        override val stableKey = "hydration_progress"
     }
 }
 
@@ -101,19 +96,17 @@ private fun fixedDemoAlarmTriggerMillis(): Long {
 }
 
 /**
- * Deterministic Priority Engine producing the ordered list of compact borderless Smartspace
- * targets (zero duplicates):
- * 1. MapsNavigation
- * 2. TorchOn
- * 3. LiveDelivery
- * 4. CalendarEvent (ongoing OR starting within 60 minutes — demo "Team Standup" is always imminent!)
- * 5. HydrationDue (when overdue)
- * 6. MusicNowPlaying
- * 7. CalendarEvent (later event within lookahead window)
- * 8. AlarmUpcoming
- * 9. BatteryAlert (Low / Full / Charging with ETA)
- * 10. DateAndWeather & Greeting (swappable resting order via settings.greetingAsDefaultFirst)
- * 11. HydrationProgress (when not overdue and hydrationAlwaysShowCard is ON)
+ * Strict, decluttered Smartspace ordering:
+ * 1. Index 0 (Always): Unified [GlanceCardModel.Primary] (`Greeting + Date + Time + Weather`)
+ * 2. Index 1 (When Hydration tracker is enabled): Dedicated [GlanceCardModel.Hydration]
+ * 3. Index 2+ (Strictly conditional — ONLY when actively in use or explicit Demo toggle ON):
+ *    - Torch ON
+ *    - Maps Navigation
+ *    - Live Delivery / Ride
+ *    - Music Now Playing
+ *    - Clock / Alarm (real upcoming alarm set in AlarmManager)
+ *    - Calendar Event (real upcoming/ongoing event inside lookahead window)
+ *    - Battery Alert (charging, low <= threshold, or full)
  */
 fun buildGlanceCards(
     settings: LauncherSettings,
@@ -131,7 +124,41 @@ fun buildGlanceCards(
 ): List<GlanceCardModel> {
     val cards = mutableListOf<GlanceCardModel>()
 
-    // 1. Maps Navigation
+    // 1. Index 0 (Always): Unified Primary Card (Greeting + Date + live Time + Weather)
+    val validWeather = realWeather.takeIf { it.hasValidData }
+    cards.add(
+        GlanceCardModel.Primary(
+            showGreeting = settings.greetingEnabled,
+            userName = settings.greetingUserName,
+            showTime = settings.showTimeInAtAGlance,
+            weather = validWeather,
+            weatherEnabled = settings.glanceWeatherEnabled,
+            useFahrenheit = settings.glanceTempUnitFahrenheit
+        )
+    )
+
+    // 2. Index 1 (When Hydration tracker is enabled): Dedicated Hydration Card
+    if (settings.hydrationEnabled) {
+        val hydration = HydrationManager.computeState(settings, nowMillis = nowMillis)
+        val isDemoHydrationDue = demo.demoHydrationDue && !demo.demoHydrationSnoozed && !hydration.isGoalMet
+        val isUrgent = hydration.isDue || isDemoHydrationDue
+        cards.add(
+            GlanceCardModel.Hydration(
+                data = hydration,
+                isDue = isUrgent,
+                isDemo = !hydration.isDue && isDemoHydrationDue
+            )
+        )
+    }
+
+    // 3. Index 2+ (Strictly Conditional — ONLY when actively in use)
+
+    // 3a. Torch ON
+    if (settings.glanceTorchEnabled && (realTorchOn || demo.demoTorchOn)) {
+        cards.add(GlanceCardModel.TorchOn(isDemo = !realTorchOn && demo.demoTorchOn))
+    }
+
+    // 3b. Maps Navigation
     val mapsNav = if (settings.glanceMapsEnabled) {
         realMapsNav ?: if (demo.demoMapsNavigation) {
             MapsNavigationGlanceState(
@@ -147,12 +174,7 @@ fun buildGlanceCards(
         cards.add(GlanceCardModel.MapsNavigation(mapsNav))
     }
 
-    // 2. Torch ON
-    if (settings.glanceTorchEnabled && (realTorchOn || demo.demoTorchOn)) {
-        cards.add(GlanceCardModel.TorchOn(isDemo = !realTorchOn && demo.demoTorchOn))
-    }
-
-    // 3. Live Delivery Orders
+    // 3c. Live Delivery / Ride Orders
     if (settings.glanceDeliveryEnabled) {
         val enabledRealDelivery = realDeliveries.firstOrNull { order ->
             when (order.brand) {
@@ -181,46 +203,7 @@ fun buildGlanceCards(
         }
     }
 
-    // Resolve Calendar event once (demo always stays clearly visible in the stack!)
-    val calendarEvent = if (settings.glanceCalendarEnabled) {
-        realCalendar ?: if (demo.demoCalendarEvent) {
-            CalendarGlanceState(
-                eventId = -1L,
-                title = "Team Standup",
-                startMillis = nowMillis + 15 * 60_000L,
-                endMillis = nowMillis + 45 * 60_000L,
-                location = "Room 302",
-                isAllDay = false,
-                isOngoing = false,
-                isDemo = true
-            )
-        } else null
-    } else null
-    val isCalendarImminent = calendarEvent != null &&
-        !calendarEvent.isAllDay &&
-        (calendarEvent.isDemo || calendarEvent.isOngoing || (calendarEvent.startMillis - nowMillis) <= 60 * 60_000L)
-
-    // 4. CalendarEvent (when ongoing or starting within 60 minutes, or demo)
-    if (calendarEvent != null && isCalendarImminent) {
-        cards.add(GlanceCardModel.CalendarEvent(calendarEvent, isImminent = true))
-    }
-
-    // Compute Hydration state once
-    val hydration = HydrationManager.computeState(settings, nowMillis = nowMillis)
-    val isDemoHydrationDue = demo.demoHydrationDue && !demo.demoHydrationSnoozed && !hydration.isGoalMet
-    val isHydrationUrgent = settings.hydrationEnabled && (hydration.isDue || isDemoHydrationDue)
-
-    // 5. HydrationDue (when overdue)
-    if (isHydrationUrgent) {
-        cards.add(
-            GlanceCardModel.HydrationDue(
-                data = hydration,
-                isDemo = !hydration.isDue && isDemoHydrationDue
-            )
-        )
-    }
-
-    // 6. Music Now Playing
+    // 3d. Music Now Playing
     if (settings.glanceMusicEnabled) {
         val music = when {
             realMusic.hasActiveSession -> realMusic
@@ -232,14 +215,9 @@ fun buildGlanceCards(
         }
     }
 
-    // 7. CalendarEvent (later event within lookahead window)
-    if (calendarEvent != null && !isCalendarImminent) {
-        cards.add(GlanceCardModel.CalendarEvent(calendarEvent, isImminent = false))
-    }
-
-    // 8. Alarm Upcoming (demo pinned to 07:30 AM / "In 6 hr 20 min" so it never drifts)
+    // 3e. Clock / Alarm (ONLY when a real upcoming alarm is set in AlarmManager, or explicit Demo)
     if (settings.glanceAlarmEnabled) {
-        val alarm = realAlarm ?: if (demo.demoAlarm) {
+        val alarm = realAlarm?.takeIf { it.triggerTimeMillis > nowMillis } ?: if (demo.demoAlarm) {
             AlarmGlanceState(
                 triggerTimeMillis = fixedDemoAlarmTriggerMillis(),
                 showIntent = null,
@@ -253,7 +231,26 @@ fun buildGlanceCards(
         }
     }
 
-    // 9. Battery Alert (real takes precedence over demo)
+    // 3f. Calendar Event (ONLY when a real upcoming/ongoing event is inside the window, or explicit Demo)
+    if (settings.glanceCalendarEnabled) {
+        val calendarEvent = realCalendar ?: if (demo.demoCalendarEvent) {
+            CalendarGlanceState(
+                eventId = -1L,
+                title = "Team Standup",
+                startMillis = nowMillis + 15 * 60_000L,
+                endMillis = nowMillis + 45 * 60_000L,
+                location = "Room 302",
+                isAllDay = false,
+                isOngoing = false,
+                isDemo = true
+            )
+        } else null
+        if (calendarEvent != null) {
+            cards.add(GlanceCardModel.CalendarEvent(calendarEvent))
+        }
+    }
+
+    // 3g. Battery Alert (ONLY when actively charging, low <= threshold, or full)
     if (settings.glanceBatteryEnabled) {
         val realAlert: GlanceCardModel.BatteryAlert? = when {
             !realBattery.isCharging && realBattery.level in 1..settings.lowBatteryThreshold ->
@@ -289,45 +286,6 @@ fun buildGlanceCards(
         if (resolvedBattery != null) {
             cards.add(resolvedBattery)
         }
-    }
-
-    // 10. Resting Date & Weather + Personalized Greeting (order configurable!)
-    val validWeather = realWeather.takeIf { it.hasValidData }
-    val dateWeatherCard = GlanceCardModel.DateAndWeather(
-        weather = validWeather,
-        weatherEnabled = settings.glanceWeatherEnabled,
-        useFahrenheit = settings.glanceTempUnitFahrenheit
-    )
-    val effectiveBatteryLevel = when (demo.demoBatteryAlert) {
-        1 -> 15
-        2 -> 68
-        3 -> 100
-        else -> realBattery.level
-    }
-    val greetingCard = if (settings.greetingEnabled) {
-        GlanceCardModel.Greeting(
-            userName = settings.greetingUserName,
-            weather = validWeather,
-            weatherEnabled = settings.glanceWeatherEnabled,
-            useFahrenheit = settings.glanceTempUnitFahrenheit,
-            hydration = if (settings.hydrationEnabled) hydration else null,
-            batteryLevel = effectiveBatteryLevel
-        )
-    } else null
-
-    if (settings.greetingAsDefaultFirst && greetingCard != null) {
-        cards.add(greetingCard)
-        cards.add(dateWeatherCard)
-    } else {
-        cards.add(dateWeatherCard)
-        if (greetingCard != null) {
-            cards.add(greetingCard)
-        }
-    }
-
-    // 11. Hydration Progress card (when not already shown as overdue)
-    if (settings.hydrationEnabled && !isHydrationUrgent && settings.hydrationAlwaysShowCard) {
-        cards.add(GlanceCardModel.HydrationProgress(hydration))
     }
 
     return cards

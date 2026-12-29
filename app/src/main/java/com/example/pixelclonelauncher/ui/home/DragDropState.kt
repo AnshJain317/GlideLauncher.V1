@@ -37,7 +37,7 @@ enum class ActiveDragLayer {
 
 sealed interface DropTarget {
     data object Remove : DropTarget
-    data class DockSlot(val slotIndex: Int) : DropTarget
+    data class DockSlot(val slotIndex: Int, val pageIndex: Int = 0) : DropTarget
     data class WorkspaceCell(val page: Int, val cellX: Int, val cellY: Int) : DropTarget
     data class MergeIntoItem(
         val page: Int,
@@ -159,6 +159,10 @@ class LauncherDragController {
     // Current HorizontalPager page & grid geometry
     var currentWorkspacePage by mutableIntStateOf(0)
     var activeScrollTargetPage by mutableStateOf<Int?>(null)
+    var swipeableDockPagesEnabled by mutableStateOf(false)
+    var currentDockPage by mutableIntStateOf(0)
+    var activeDockScrollTargetPage by mutableStateOf<Int?>(null)
+    var dockPageCount by mutableIntStateOf(2)
     var dockSlotCount by mutableIntStateOf(5)
     var gridColumns by mutableIntStateOf(4)
     var gridRows by mutableIntStateOf(5)
@@ -186,7 +190,7 @@ class LauncherDragController {
     var removeBoundsRoot: Rect? = null
     var drawerGridBoundsRoot: Rect? = null
     private var dockRowBoundsRoot: Rect? = null
-    private val dockSlotBoundsRoot = mutableMapOf<Int, Rect>()
+    private val dockSlotBoundsByPage = mutableMapOf<Int, MutableMap<Int, Rect>>()
     private val pageGridBoundsRoot = mutableMapOf<Int, Rect>()
     private val pageOccupants = mutableMapOf<Int, Map<Pair<Int, Int>, Int>>()
     private val pageWidgetIds = mutableMapOf<Int, Set<Int>>()
@@ -245,7 +249,7 @@ class LauncherDragController {
                 ActiveDragLayer.DRAWER -> info.source == DragSource.DRAWER
                 ActiveDragLayer.HOME -> when (info.source) {
                     DragSource.WORKSPACE -> info.pageIndex == currentWorkspacePage
-                    DragSource.DOCK -> true
+                    DragSource.DOCK -> if (swipeableDockPagesEnabled) info.pageIndex == currentDockPage else true
                     DragSource.FOLDER, DragSource.DRAWER -> false
                 }
             }
@@ -258,21 +262,37 @@ class LauncherDragController {
         dockRowBoundsRoot = bounds
     }
 
+    fun getDockBoundsRoot(): Rect? = dockRowBoundsRoot
+
+    fun isPointOverDock(pointRoot: Offset, verticalDockTolerancePx: Float = 56f): Boolean {
+        val rowBounds = dockRowBoundsRoot ?: return false
+        val expanded = Rect(
+            left = rowBounds.left - 16f,
+            top = rowBounds.top - verticalDockTolerancePx,
+            right = rowBounds.right + 16f,
+            bottom = rowBounds.bottom + verticalDockTolerancePx
+        )
+        return expanded.contains(pointRoot)
+    }
+
     fun clearDockRowBounds() {
         dockRowBoundsRoot = null
     }
 
-    fun registerDockSlotBounds(slotIndex: Int, bounds: Rect) {
-        dockSlotBoundsRoot[slotIndex] = bounds
+    fun registerDockSlotBounds(slotIndex: Int, bounds: Rect, pageIndex: Int = 0) {
+        val pageMap = dockSlotBoundsByPage.getOrPut(pageIndex) { mutableMapOf() }
+        pageMap[slotIndex] = bounds
     }
 
     fun clearDockSlotsFrom(startIndex: Int) {
-        dockSlotBoundsRoot.keys.removeAll { it >= startIndex }
+        dockSlotBoundsByPage.values.forEach { pageMap ->
+            pageMap.keys.removeAll { it >= startIndex }
+        }
     }
 
     fun clearAllDockBounds() {
         dockRowBoundsRoot = null
-        dockSlotBoundsRoot.clear()
+        dockSlotBoundsByPage.clear()
     }
 
     fun registerPageGridBounds(page: Int, bounds: Rect) {
@@ -391,16 +411,24 @@ class LauncherDragController {
         }
 
         // 2. DockBar slots (0 until dockSlotCount, including empty slots) SECOND
-        for (slotIndex in 0 until dockSlotCount) {
-            val bounds = dockSlotBoundsRoot[slotIndex] ?: continue
-            val expanded = Rect(
-                left = bounds.left,
-                top = bounds.top - verticalDockTolerancePx,
-                right = bounds.right,
-                bottom = bounds.bottom + verticalDockTolerancePx
-            )
-            if (expanded.contains(pointRoot)) {
-                return DropTarget.DockSlot(slotIndex)
+        val targetDockPage = if (swipeableDockPagesEnabled) {
+            (activeDockScrollTargetPage ?: currentDockPage).coerceIn(0, (dockPageCount - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val slotMap = dockSlotBoundsByPage[targetDockPage] ?: dockSlotBoundsByPage[0]
+        if (slotMap != null) {
+            for (slotIndex in 0 until dockSlotCount) {
+                val bounds = slotMap[slotIndex] ?: continue
+                val expanded = Rect(
+                    left = bounds.left,
+                    top = bounds.top - verticalDockTolerancePx,
+                    right = bounds.right,
+                    bottom = bounds.bottom + verticalDockTolerancePx
+                )
+                if (expanded.contains(pointRoot)) {
+                    return DropTarget.DockSlot(slotIndex = slotIndex, pageIndex = targetDockPage)
+                }
             }
         }
         dockRowBoundsRoot?.let { rowBounds ->
@@ -413,16 +441,22 @@ class LauncherDragController {
             if (expandedRow.contains(pointRoot) && dockSlotCount > 0) {
                 var closestSlot: Int? = null
                 var bestDist = Float.MAX_VALUE
-                for (slotIndex in 0 until dockSlotCount) {
-                    val b = dockSlotBoundsRoot[slotIndex] ?: continue
-                    val dist = abs(pointRoot.x - b.center.x)
-                    if (dist < bestDist) {
-                        bestDist = dist
-                        closestSlot = slotIndex
+                if (slotMap != null) {
+                    for (slotIndex in 0 until dockSlotCount) {
+                        val b = slotMap[slotIndex] ?: continue
+                        val dist = abs(pointRoot.x - b.center.x)
+                        if (dist < bestDist) {
+                            bestDist = dist
+                            closestSlot = slotIndex
+                        }
                     }
                 }
+                if (closestSlot == null && rowBounds.width > 0f) {
+                    val fraction = ((pointRoot.x - rowBounds.left) / rowBounds.width).coerceIn(0f, 0.999f)
+                    closestSlot = (fraction * dockSlotCount).toInt().coerceIn(0, dockSlotCount - 1)
+                }
                 if (closestSlot != null) {
-                    return DropTarget.DockSlot(closestSlot)
+                    return DropTarget.DockSlot(slotIndex = closestSlot, pageIndex = targetDockPage)
                 }
             }
         }
@@ -493,9 +527,12 @@ class LauncherDragController {
         )
     }
 
-    fun isDockSlotHovered(slotIndex: Int): Boolean {
+    fun isDockSlotHovered(slotIndex: Int, pageIndex: Int = 0): Boolean {
         val target = hoveredTarget
-        return isDragging && target is DropTarget.DockSlot && target.slotIndex == slotIndex
+        return isDragging &&
+            target is DropTarget.DockSlot &&
+            target.slotIndex == slotIndex &&
+            (!swipeableDockPagesEnabled || target.pageIndex == pageIndex)
     }
 
     fun isRemoveHovered(): Boolean = isDragging && hoveredTarget is DropTarget.Remove
