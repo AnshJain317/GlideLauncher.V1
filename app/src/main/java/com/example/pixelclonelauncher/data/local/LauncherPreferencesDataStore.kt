@@ -126,7 +126,8 @@ class LauncherPreferencesDataStore(context: Context) {
             hydrationLastDrinkMillis = prefs[KEY_HYDRATION_LAST_DRINK_MS] ?: 0L,
             hydrationAnchorMillis = prefs[KEY_HYDRATION_ANCHOR_MS] ?: 0L,
             hydrationSnoozeUntilMillis = prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] ?: 0L,
-            hydrationLastResetDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
+            hydrationLastResetDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: "",
+            lastBackupTimestampMillis = prefs[KEY_LAST_BACKUP_TIMESTAMP_MS] ?: 0L
         )
     }
 
@@ -521,6 +522,91 @@ class LauncherPreferencesDataStore(context: Context) {
         }
     }
 
+    suspend fun setLastBackupTimestampMillis(timestampMillis: Long) {
+        dataStore.edit { it[KEY_LAST_BACKUP_TIMESTAMP_MS] = timestampMillis }
+    }
+
+    /**
+     * Atomically applies all restored [LauncherSettings] preferences while preserving local
+     * [KEY_LAST_BACKUP_TIMESTAMP_MS] and leaving ephemeral weather/demo flags clean.
+     */
+    suspend fun restoreSettings(settings: LauncherSettings) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ENABLE_BACKGROUND_BLUR] = settings.enableBackgroundBlur
+            prefs[KEY_DRAWER_BLUR_RADIUS_PX] = settings.drawerBlurRadiusPx.coerceIn(MIN_BLUR_RADIUS_PX, MAX_BLUR_RADIUS_PX)
+            prefs[KEY_DRAWER_SHEET_OPACITY] = settings.drawerSheetOpacity.coerceIn(MIN_OPACITY, MAX_OPACITY)
+            prefs[KEY_SHOW_DRAWER_SEARCH_BAR] = settings.showDrawerSearchBar
+            prefs[KEY_SHOW_SUGGESTED_APPS] = settings.showSuggestedApps
+            prefs[KEY_DRAWER_GRID_COLUMNS] = settings.drawerGridColumns.coerceIn(4, 5)
+            prefs[KEY_HIDE_APP_LABELS] = settings.hideAppLabels
+            prefs[KEY_SHOW_DOCK] = settings.showDock
+            prefs[KEY_DOCK_ICON_COUNT] = settings.dockIconCount.coerceIn(4, 6)
+            prefs[KEY_SHOW_DOCK_BACKGROUND] = settings.showDockBackground
+            prefs[KEY_DOCK_BACKGROUND_OPACITY] = settings.dockBackgroundOpacity.coerceIn(MIN_OPACITY, MAX_OPACITY)
+            prefs[KEY_SEARCH_PILL_SHORTCUT] = settings.searchPillShortcut.storageValue
+            prefs[KEY_SEARCH_BAR_PROVIDER] = settings.searchBarProvider.storageValue
+            prefs[KEY_SWIPEABLE_DOCK_PAGES_ENABLED] = settings.swipeableDockPagesEnabled
+            prefs[KEY_DOCK_PAGE_COUNT] = settings.dockPageCount.coerceIn(2, 3)
+            prefs[KEY_NOTIFICATION_BADGE_STYLE] = settings.notificationBadgeStyle.storageValue
+            prefs[KEY_SHOW_BADGES_IN_APP_DRAWER] = settings.showBadgesInAppDrawer
+            prefs[KEY_SHOW_NOTIFICATION_PREVIEW_IN_POPUP] = settings.showNotificationPreviewInPopup
+            prefs[KEY_THEMED_ICONS_ENABLED] = settings.themedIconsEnabled
+            prefs[KEY_THEMED_ICONS_IN_APP_DRAWER] = settings.themedIconsInAppDrawer
+            prefs[KEY_THEMED_ICON_FALLBACK_ENABLED] = settings.themedIconFallbackEnabled
+            prefs[KEY_HAPTIC_FEEDBACK_ENABLED] = settings.hapticFeedbackEnabled
+            prefs[KEY_STATUS_BAR_ICON_TINT] = settings.statusBarIconTint
+            prefs[KEY_SHOW_AT_A_GLANCE] = settings.showAtAGlance
+            prefs[KEY_HIDE_HOME_APP_LABELS] = settings.hideHomeAppLabels
+            prefs[KEY_HOME_GRID_COLUMNS] = settings.homeGridColumns.coerceIn(4, 5)
+            prefs[KEY_HOME_GRID_ROWS] = settings.homeGridRows.coerceIn(4, 7)
+            prefs[KEY_ICON_SIZE_SCALE] = settings.iconSizeScale.coerceIn(0.8f, 1.25f)
+            prefs[KEY_LABEL_FONT_SCALE] = settings.labelFontScale.coerceIn(0.8f, 1.2f)
+            prefs[KEY_LOCK_DESKTOP_LAYOUT] = settings.lockDesktopLayout
+            prefs[KEY_FOLDER_SHAPE] = settings.folderShape
+            prefs[KEY_FOLDER_INNER_GRID] = settings.folderInnerGrid
+            prefs[KEY_FOLDER_BLUR_ENABLED] = settings.folderBlurEnabled
+            prefs[KEY_DEFAULT_COVER_MODE_HINT] = settings.defaultCoverModeHint
+            prefs[KEY_WIDGET_CORNER_RADIUS_DP] = settings.widgetCornerRadiusDp.coerceIn(0, 40)
+            prefs[KEY_WIDGET_PADDING_DP] = settings.widgetPaddingDp.coerceIn(0, 12)
+            prefs[KEY_SWIPE_DOWN_GESTURE] = settings.swipeDownGesture.storageValue
+            prefs[KEY_DOUBLE_TAP_GESTURE] = settings.doubleTapGesture.storageValue
+            prefs[KEY_GLANCE_WEATHER_ENABLED] = settings.glanceWeatherEnabled
+            prefs[KEY_GLANCE_TEMP_UNIT_F] = settings.glanceTempUnitFahrenheit
+            prefs[KEY_AT_A_GLANCE_TEXT_TONE] = settings.atAGlanceTextTone.storageValue
+            prefs[KEY_GREETING_ENABLED] = settings.greetingEnabled
+            prefs[KEY_GREETING_USER_NAME] = settings.greetingUserName.trim()
+            prefs[KEY_GREETING_AS_DEFAULT_FIRST] = settings.greetingAsDefaultFirst
+            prefs[KEY_SHOW_TIME_IN_AT_A_GLANCE] = settings.showTimeInAtAGlance
+            prefs[KEY_WEATHER_MANUAL_CITY] = settings.weatherManualCity
+            prefs[KEY_WEATHER_LAT] = settings.weatherLat
+            prefs[KEY_WEATHER_LON] = settings.weatherLon
+            prefs[KEY_WEATHER_HAS_COORDS] = settings.weatherHasCoords
+            prefs[KEY_GLANCE_MUSIC_ENABLED] = settings.glanceMusicEnabled
+            prefs[KEY_GLANCE_DELIVERY_ENABLED] = settings.glanceDeliveryEnabled
+            prefs[KEY_DELIVERY_SWIGGY_ENABLED] = settings.deliverySwiggyEnabled
+            prefs[KEY_DELIVERY_ZOMATO_ENABLED] = settings.deliveryZomatoEnabled
+            prefs[KEY_DELIVERY_BLINKIT_ENABLED] = settings.deliveryBlinkitEnabled
+            prefs[KEY_DELIVERY_ZEPTO_ENABLED] = settings.deliveryZeptoEnabled
+            prefs[KEY_DELIVERY_UBER_ENABLED] = settings.deliveryUberEnabled
+            prefs[KEY_GLANCE_MAPS_ENABLED] = settings.glanceMapsEnabled
+            prefs[KEY_GLANCE_TORCH_ENABLED] = settings.glanceTorchEnabled
+            prefs[KEY_GLANCE_CALENDAR_ENABLED] = settings.glanceCalendarEnabled
+            prefs[KEY_CALENDAR_LOOKAHEAD_HOURS] = settings.calendarLookaheadHours
+            prefs[KEY_GLANCE_ALARM_ENABLED] = settings.glanceAlarmEnabled
+            prefs[KEY_ALARM_SHOW_WINDOW_HOURS] = settings.alarmShowWindowHours
+            prefs[KEY_GLANCE_BATTERY_ENABLED] = settings.glanceBatteryEnabled
+            prefs[KEY_LOW_BATTERY_THRESHOLD] = settings.lowBatteryThreshold.coerceIn(10, 30)
+            prefs[KEY_SHOW_CHARGING_CARD] = settings.showChargingCard
+            prefs[KEY_HYDRATION_ENABLED] = settings.hydrationEnabled
+            prefs[KEY_HYDRATION_DAILY_GOAL_ML] = settings.hydrationDailyGoalMl.coerceIn(1000, 4500)
+            prefs[KEY_HYDRATION_GLASS_SIZE_ML] = settings.hydrationGlassSizeMl
+            prefs[KEY_HYDRATION_INTERVAL_MIN] = settings.hydrationIntervalMinutes
+            prefs[KEY_HYDRATION_START_HOUR] = settings.hydrationStartHour.coerceIn(0, 23)
+            prefs[KEY_HYDRATION_END_HOUR] = settings.hydrationEndHour.coerceIn(0, 23)
+            prefs[KEY_HYDRATION_ALWAYS_SHOW] = settings.hydrationAlwaysShowCard
+        }
+    }
+
     suspend fun recordAppLaunch(
         statsKey: String,
         timestampMs: Long = System.currentTimeMillis()
@@ -670,6 +756,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_HYDRATION_ANCHOR_MS = longPreferencesKey("hydration_anchor_ms")
         private val KEY_HYDRATION_SNOOZE_UNTIL_MS = longPreferencesKey("hydration_snooze_until_ms")
         private val KEY_HYDRATION_LAST_RESET_DATE = stringPreferencesKey("hydration_last_reset_date")
+        private val KEY_LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
 
         private const val FIELD_COUNT = "c"
         private const val FIELD_LAST_LAUNCHED = "t"

@@ -55,7 +55,6 @@ enum class SettingsCategory(
     BACKUP_RESTORE(
         title = "Backup & restore",
         subtitle = "Export & import full JSON layout backup",
-        iconRes = R.drawable.ic_backup,
-        milestoneBadge = "M5"
+        iconRes = R.drawable.ic_backup
     )
 }

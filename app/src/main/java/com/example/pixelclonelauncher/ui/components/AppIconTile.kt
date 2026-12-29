@@ -50,8 +50,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
 import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
 import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
 import com.example.pixelclonelauncher.ui.theme.rememberThemedIcon
@@ -84,7 +86,9 @@ fun AppIconTile(
     isExternalLongPressed: Boolean = false,
     popInTrigger: Boolean = false,
     hapticFeedbackEnabled: Boolean = false,
-    isAppDrawer: Boolean = false
+    isAppDrawer: Boolean = false,
+    badgeCountOverride: Int? = null,
+    badgeStyleOverride: NotificationBadgeStyle? = null
 ) {
     var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
     LaunchedEffect(app.componentKey) {
@@ -98,14 +102,15 @@ fun AppIconTile(
     val useThemedIcon = shortcutIconOverride == null &&
         if (isAppDrawer) themedConfig.enabledForDrawer() else themedConfig.enabled
     val themedBitmap = rememberThemedIcon(app = app, enabled = useThemedIcon)
-    val badgeCount = badgeConfig.countForPackage(app.packageName, isAppDrawer = isAppDrawer)
+    val badgeStyle = badgeStyleOverride ?: badgeConfig.style
+    val badgeCount = badgeCountOverride ?: badgeConfig.countForPackage(app.packageName, isAppDrawer = isAppDrawer)
 
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enableClick) 0.92f else 1f,
-        animationSpec = spring(stiffness = 650f, dampingRatio = 0.65f),
+        targetValue = if (isPressed && enableClick) 0.94f else 1f,
+        animationSpec = spring(stiffness = 700f, dampingRatio = 0.72f),
         label = "appIconPressScale"
     )
 
@@ -189,8 +194,8 @@ fun AppIconTile(
                 scaleX = popInScale.value
                 scaleY = popInScale.value
                 alpha = popInAlpha.value
+                clip = false
             }
-            .clip(RoundedCornerShape(16.dp))
             .then(clickModifier)
             .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -203,6 +208,7 @@ fun AppIconTile(
                     val combinedScale = pressScale * longPressPulse.value
                     scaleX = combinedScale
                     scaleY = combinedScale
+                    clip = false
                 }
                 .onGloballyPositioned { coords ->
                     val bounds = coords.boundsInWindow()
@@ -238,12 +244,14 @@ fun AppIconTile(
                 )
             }
 
-            if (badgeCount > 0) {
+            if (badgeCount > 0 && badgeStyle != NotificationBadgeStyle.OFF) {
                 NotificationBadgeOverlay(
                     count = badgeCount,
-                    style = badgeConfig.style,
+                    style = badgeStyle,
                     iconSize = iconSize,
-                    modifier = Modifier.align(Alignment.TopEnd)
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .zIndex(2f)
                 )
             }
         }

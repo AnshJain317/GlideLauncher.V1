@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.text.format.DateFormat
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -302,12 +304,18 @@ fun AtAGlanceSlot(
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { cards.size })
+            val cardSettleSpring = remember {
+                spring<Float>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            }
 
             // Smoothly clamp/settle back to a valid index whenever conditional cards disappear.
             LaunchedEffect(cards.size) {
                 if (pagerState.currentPage >= cards.size) {
                     val target = (cards.size - 1).coerceAtLeast(0)
-                    pagerState.animateScrollToPage(target)
+                    pagerState.animateScrollToPage(target, animationSpec = cardSettleSpring)
                 }
             }
 
@@ -361,6 +369,10 @@ fun AtAGlanceSlot(
                         val isSelected = index == pagerState.currentPage
                         val dotWidth by animateDpAsState(
                             targetValue = if (isSelected) 12.dp else 4.dp,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
                             label = "smartspaceDotWidth"
                         )
                         Box(

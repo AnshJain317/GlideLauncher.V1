@@ -48,11 +48,15 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.roundToInt
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.ContainerType
@@ -121,6 +125,9 @@ fun WorkspaceGrid(
     val isWidgetMoveActive = dragController.activeWidgetMove != null
     val isWidgetResizeActive = dragController.resizingWidgetId != null
     val density = LocalDensity.current
+    val fallbackThemeVersion = remember { MutableStateFlow(0) }
+    val widgetThemeVersion by (widgetHostManager?.themeVersion ?: fallbackThemeVersion)
+        .collectAsStateWithLifecycle()
 
     // Full-width HorizontalPager (0.dp contentPadding) so grid cell coordinates NEVER jump mid-drag.
     HorizontalPager(
@@ -140,6 +147,11 @@ fun WorkspaceGrid(
                     it.container == ContainerType.WORKSPACE &&
                     it.folderId == null
             }
+        }
+        val folderChildrenById = remember(items) {
+            items
+                .filter { it.folderId != null }
+                .groupBy { it.folderId!! }
         }
         val pageOccupants = remember(pageItems) {
             WorkspaceGridOccupancy.buildPageOccupantMap(pageItems)
@@ -235,6 +247,9 @@ fun WorkspaceGrid(
                     val cellHeight = maxHeight / rows
                     val cellWidthDpFloat = cellWidth.value
                     val cellHeightDpFloat = cellHeight.value
+                    val cellWidthPx = with(density) { cellWidth.toPx() }
+                    val cellHeightPx = with(density) { cellHeight.toPx() }
+                    val widgetPadPx = with(density) { settings.widgetPaddingDp.dp.toPx() }
 
                     LaunchedEffect(cellWidthDpFloat, cellHeightDpFloat) {
                         if (cellWidthDpFloat > 0f && cellHeightDpFloat > 0f) {
@@ -255,10 +270,12 @@ fun WorkspaceGrid(
                         }
                         Box(
                             modifier = Modifier
-                                .offset(
-                                    x = cellWidth * widgetMove.targetCol + pad,
-                                    y = cellHeight * widgetMove.targetRow + pad
-                                )
+                                .offset {
+                                    IntOffset(
+                                        x = (widgetMove.targetCol * cellWidthPx + widgetPadPx).roundToInt(),
+                                        y = (widgetMove.targetRow * cellHeightPx + widgetPadPx).roundToInt()
+                                    )
+                                }
                                 .size(
                                     width = (cellWidth * widgetMove.item.spanX - pad * 2).coerceAtLeast(32.dp),
                                     height = (cellHeight * widgetMove.item.spanY - pad * 2).coerceAtLeast(32.dp)
@@ -372,7 +389,12 @@ fun WorkspaceGrid(
                             Box(
                                 modifier = Modifier
                                     .size(cellWidth, cellHeight)
-                                    .offset(x = cellWidth * item.cellX, y = cellHeight * item.cellY)
+                                    .offset {
+                                        IntOffset(
+                                            x = (item.cellX * cellWidthPx).roundToInt(),
+                                            y = (item.cellY * cellHeightPx).roundToInt()
+                                        )
+                                    }
                                     .registerDragItem(
                                         dragController = dragController,
                                         key = "ws_${item.id}",
@@ -426,15 +448,23 @@ fun WorkspaceGrid(
                                 )
                             }
                         } else if (item.type == ItemType.FOLDER) {
-                            val childItems = items
-                                .filter { it.folderId == item.id.toString() }
-                                .distinctBy { "${it.packageName.orEmpty()}::${it.activityName.orEmpty()}::${it.shortcutId.orEmpty()}" }
-                            val childApps = childItems.mapNotNull { findAppForWorkspaceItem(it, allApps) }
+                            val childItems = remember(folderChildrenById, item.id) {
+                                folderChildrenById[item.id.toString()].orEmpty()
+                                    .distinctBy { "${it.packageName.orEmpty()}::${it.activityName.orEmpty()}::${it.shortcutId.orEmpty()}" }
+                            }
+                            val childApps = remember(childItems, allApps) {
+                                childItems.mapNotNull { findAppForWorkspaceItem(it, allApps) }
+                            }
 
                             Box(
                                 modifier = Modifier
                                     .size(cellWidth, cellHeight)
-                                    .offset(x = cellWidth * item.cellX, y = cellHeight * item.cellY)
+                                    .offset {
+                                        IntOffset(
+                                            x = (item.cellX * cellWidthPx).roundToInt(),
+                                            y = (item.cellY * cellHeightPx).roundToInt()
+                                        )
+                                    }
                                     .registerDragItem(
                                         dragController = dragController,
                                         key = "ws_${item.id}",
@@ -497,8 +527,8 @@ fun WorkspaceGrid(
                                 )
                             }
                         } else if (item.type == ItemType.WIDGET && widgetHostManager != null) {
-                            key(item.id, item.appWidgetId, item.pageIndex) {
-                                val providerInfo = remember(item.appWidgetId) {
+                            key(item.id, item.appWidgetId, item.pageIndex, widgetThemeVersion) {
+                                val providerInfo = remember(item.appWidgetId, widgetThemeVersion) {
                                     widgetHostManager.getAppWidgetInfo(item.appWidgetId)
                                 }
                                 if (providerInfo != null) {
@@ -506,6 +536,7 @@ fun WorkspaceGrid(
                                 val isBeingMoved = widgetMove?.item?.id == item.id
                                 val widgetShape = RoundedCornerShape(settings.widgetCornerRadiusDp.dp)
                                 val padDp = settings.widgetPaddingDp.dp
+                                var forceNextWidgetSize by remember { mutableStateOf(true) }
 
                                 var liveCol by remember(item.id, item.cellX, isBeingResized) { mutableIntStateOf(item.cellX) }
                                 var liveRow by remember(item.id, item.cellY, isBeingResized) { mutableIntStateOf(item.cellY) }
@@ -537,10 +568,12 @@ fun WorkspaceGrid(
 
                                 Box(
                                     modifier = Modifier
-                                        .offset(
-                                            x = cellWidth * renderCol + padDp,
-                                            y = cellHeight * renderRow + padDp
-                                        )
+                                        .offset {
+                                            IntOffset(
+                                                x = (renderCol * cellWidthPx + widgetPadPx).roundToInt(),
+                                                y = (renderRow * cellHeightPx + widgetPadPx).roundToInt()
+                                            )
+                                        }
                                         .size(width = innerWidthDp, height = innerHeightDp)
                                         .zIndex(if (isBeingResized) 25f else 5f)
                                         .onGloballyPositioned { coords ->
@@ -582,6 +615,8 @@ fun WorkspaceGrid(
                                                 info = providerInfo
                                             )
                                             widgetHostManager.attachHostView(holder, hostView)
+                                            hostView.requestLayout()
+                                            hostView.invalidate()
                                             holder.tag = hostView
                                             holder
                                         },
@@ -604,11 +639,17 @@ fun WorkspaceGrid(
                                                     )
                                                 }
                                             }
+                                            val shouldForceSize = reattached || forceNextWidgetSize
                                             hostView.notifyWidgetSize(
                                                 widthDp = innerWidthDp.value,
                                                 heightDp = innerHeightDp.value,
-                                                force = reattached
+                                                force = shouldForceSize
                                             )
+                                            if (shouldForceSize) {
+                                                forceNextWidgetSize = false
+                                                hostView.requestLayout()
+                                                hostView.invalidate()
+                                            }
                                         },
                                         onRelease = { holder ->
                                             val cached = holder.tag as? com.example.pixelclonelauncher.data.widgets.LauncherAppWidgetHostView

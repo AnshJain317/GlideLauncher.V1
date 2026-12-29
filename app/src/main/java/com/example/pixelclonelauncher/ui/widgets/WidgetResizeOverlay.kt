@@ -5,6 +5,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,17 +113,46 @@ fun WidgetResizeOverlay(
     val insetDp = paddingDp.coerceAtLeast(0).dp
     val boxW = (cellWidth * curSpanX - insetDp * 2).coerceAtLeast(48.dp)
     val boxH = (cellHeight * curSpanY - insetDp * 2).coerceAtLeast(48.dp)
+    val insetPx = with(density) { insetDp.toPx() }
     val boxX = cellWidth * curCol + insetDp
     val boxY = cellHeight * curRow + insetDp
+    val boxXPx = (curCol * cellWidthPx + insetPx).roundToInt()
+    val boxYPx = (curRow * cellHeightPx + insetPx).roundToInt()
+    val boxWPx = with(density) { boxW.toPx() }
+    val boxHPx = with(density) { boxH.toPx() }
+    val badgeHalfWPx = with(density) { 32.dp.toPx() }
+    val badgeAboveOffsetPx = with(density) { 30.dp.toPx() }
+    val badgeBelowGapPx = with(density) { 6.dp.toPx() }
+    val minBadgeYPx = with(density) { 2.dp.toPx() }
+
+    val frameReveal = remember(widget.id) { Animatable(0f) }
+    LaunchedEffect(widget.id) {
+        frameReveal.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 540f)
+        )
+    }
 
     // Live cell-span pill badge just above (or below if row == 0) the frame
     val badgeAbove = curRow > 0
     Box(
         modifier = modifier
-            .offset(
-                x = boxX + (boxW / 2) - 32.dp,
-                y = if (badgeAbove) (boxY - 30.dp).coerceAtLeast(2.dp) else boxY + boxH + 6.dp
-            )
+            .offset {
+                IntOffset(
+                    x = (boxXPx + boxWPx / 2f - badgeHalfWPx).roundToInt(),
+                    y = if (badgeAbove) {
+                        (boxYPx - badgeAboveOffsetPx).coerceAtLeast(minBadgeYPx).roundToInt()
+                    } else {
+                        (boxYPx + boxHPx + badgeBelowGapPx).roundToInt()
+                    }
+                )
+            }
+            .graphicsLayer {
+                alpha = frameReveal.value.coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * frameReveal.value
+                scaleX = s
+                scaleY = s
+            }
             .width(64.dp)
             .clip(RoundedCornerShape(50))
             .background(MaterialTheme.colorScheme.primary)
@@ -138,8 +169,11 @@ fun WidgetResizeOverlay(
     // Main resize frame border
     Box(
         modifier = Modifier
-            .offset(x = boxX, y = boxY)
+            .offset { IntOffset(boxXPx, boxYPx) }
             .size(width = boxW, height = boxH)
+            .graphicsLayer {
+                alpha = frameReveal.value.coerceIn(0f, 1f)
+            }
             .border(width = 2.5.dp, color = frameBorderColor, shape = frameShape)
             .background(frameBorderColor.copy(alpha = 0.08f), shape = frameShape)
     ) {
@@ -370,12 +404,22 @@ fun WidgetActionPopup(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val reveal = remember { Animatable(0f) }
+    var isDismissing = remember { false }
     LaunchedEffect(Unit) {
         reveal.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f)
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 560f)
         )
+    }
+    fun dismissSmoothly(after: (() -> Unit)? = null) {
+        if (isDismissing) return
+        isDismissing = true
+        scope.launch {
+            reveal.animateTo(0f, animationSpec = tween(durationMillis = 115))
+            if (after != null) after() else onDismiss()
+        }
     }
 
     val surfaceColor by animateColorAsState(
@@ -397,7 +441,7 @@ fun WidgetActionPopup(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss
+                onClick = { dismissSmoothly() }
             )
     ) {
         val rootW = with(density) { maxWidth.toPx() }
@@ -451,7 +495,7 @@ fun WidgetActionPopup(
                         iconRes = R.drawable.ic_edit,
                         label = "Resize",
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        onClick = onResizeClick
+                        onClick = { dismissSmoothly(onResizeClick) }
                     )
                 }
                 if (canReconfigure) {
@@ -459,14 +503,14 @@ fun WidgetActionPopup(
                         iconRes = R.drawable.ic_settings,
                         label = "Configure",
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        onClick = onConfigureClick
+                        onClick = { dismissSmoothly(onConfigureClick) }
                     )
                 }
                 WidgetPopupRow(
                     iconRes = R.drawable.ic_widgets,
                     label = "Move",
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    onClick = onMoveClick
+                    onClick = { dismissSmoothly(onMoveClick) }
                 )
                 HorizontalDivider(
                     color = borderColor,
@@ -476,7 +520,7 @@ fun WidgetActionPopup(
                     iconRes = R.drawable.ic_delete,
                     label = "Remove",
                     contentColor = MaterialTheme.colorScheme.error,
-                    onClick = onRemoveClick
+                    onClick = { dismissSmoothly(onRemoveClick) }
                 )
             }
         }

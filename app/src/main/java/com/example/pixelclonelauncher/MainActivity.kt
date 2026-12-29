@@ -4,10 +4,13 @@ import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -98,6 +101,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -138,6 +142,7 @@ import com.example.pixelclonelauncher.ui.home.PinnedShortcutHelper
 import com.example.pixelclonelauncher.ui.home.SearchIntents
 import com.example.pixelclonelauncher.ui.home.rememberLauncherDragController
 import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
+import com.example.pixelclonelauncher.ui.settings.BackupRestoreActions
 import com.example.pixelclonelauncher.ui.settings.SettingsCategory
 import com.example.pixelclonelauncher.ui.settings.SettingsScreen
 import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
@@ -146,6 +151,7 @@ import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
 import com.example.pixelclonelauncher.ui.theme.NotificationBadgeUiConfig
 import com.example.pixelclonelauncher.ui.theme.PixelCloneLauncherTheme
 import com.example.pixelclonelauncher.ui.theme.ThemedIconConfig
+import com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer
 import com.example.pixelclonelauncher.ui.theme.resolveThemedIconPalette
 import com.example.pixelclonelauncher.ui.widgets.WidgetActionPopup
 import com.example.pixelclonelauncher.ui.widgets.WidgetPickerSheet
@@ -158,8 +164,15 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
 
     private var homePressSignal by mutableIntStateOf(0)
+    private var paletteVersionState by mutableIntStateOf(0)
+    private var lastPaletteSignature = 0
     private var isCrossWindowBlurSupported by mutableStateOf(false)
     private var lastAppliedBlurRadiusPx = -1
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val delayedPaletteCheckRunnable = Runnable {
+        checkAndRefreshSystemPalette(scheduleFollowUp = false)
+    }
 
     private lateinit var widgetHostManager: WidgetHostManager
     private var activeViewModel: LauncherViewModel? = null
@@ -211,9 +224,10 @@ class MainActivity : ComponentActivity() {
 
         val appContainer = (application as PixelCloneLauncherApp).appContainer
         widgetHostManager = appContainer.widgetHostManager
+        lastPaletteSignature = computeSystemPaletteSignature(this)
 
         setContent {
-            PixelCloneLauncherTheme {
+            PixelCloneLauncherTheme(paletteVersion = paletteVersionState) {
                 val viewModel: LauncherViewModel = viewModel(
                     factory = LauncherViewModel.factory(appContainer)
                 )
@@ -222,6 +236,10 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     homePressSignal = homePressSignal,
                     isSystemBlurSupported = isCrossWindowBlurSupported,
+                    wallpaperPaletteVersion = paletteVersionState,
+                    onWallpaperPaletteChanged = {
+                        checkAndRefreshSystemPalette(scheduleFollowUp = true)
+                    },
                     onBlurRadiusChange = ::applyWallpaperBlur,
                     onSystemBarAppearanceChange = ::applySystemBarAppearance,
                     onRequestAddWidget = { info, page, cols, rows, cellWDp, cellHDp ->
@@ -243,9 +261,58 @@ class MainActivity : ComponentActivity() {
         widgetHostManager.startListening()
     }
 
+    override fun onResume() {
+        super.onResume()
+        checkAndRefreshSystemPalette(scheduleFollowUp = true)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        checkAndRefreshSystemPalette(scheduleFollowUp = true)
+    }
+
     override fun onStop() {
+        mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
         widgetHostManager.stopListening()
         super.onStop()
+    }
+
+    private fun checkAndRefreshSystemPalette(scheduleFollowUp: Boolean) {
+        val signature = computeSystemPaletteSignature(this)
+        if (signature != lastPaletteSignature) {
+            lastPaletteSignature = signature
+            mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
+            ThemedIconRenderer.clear()
+            paletteVersionState++
+            widgetHostManager.refreshDynamicColors(this)
+        } else if (scheduleFollowUp) {
+            mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
+            mainHandler.postDelayed(delayedPaletteCheckRunnable, PALETTE_RECHECK_DELAY_MS)
+        }
+    }
+
+    private fun computeSystemPaletteSignature(context: Context): Int {
+        val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        var hash = nightMask
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val resIds = intArrayOf(
+                android.R.color.system_accent1_100,
+                android.R.color.system_accent1_500,
+                android.R.color.system_accent1_600,
+                android.R.color.system_accent2_100,
+                android.R.color.system_neutral1_50,
+                android.R.color.system_neutral1_100,
+                android.R.color.system_neutral2_100
+            )
+            for (resId in resIds) {
+                hash = 31 * hash + runCatching { context.getColor(resId) }.getOrDefault(0)
+            }
+        }
+        return hash
+    }
+
+    private companion object {
+        const val PALETTE_RECHECK_DELAY_MS = 250L
     }
 
     @Deprecated("Required for AppWidgetHost.startAppWidgetConfigureActivityForResult")
@@ -366,6 +433,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
         runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurEnabledListener) }
         super.onDestroy()
     }
@@ -416,6 +484,8 @@ private fun LauncherRoot(
     viewModel: LauncherViewModel,
     homePressSignal: Int,
     isSystemBlurSupported: Boolean,
+    wallpaperPaletteVersion: Int,
+    onWallpaperPaletteChanged: () -> Unit,
     onBlurRadiusChange: (Int) -> Unit,
     onSystemBarAppearanceChange: (useLightIcons: Boolean) -> Unit,
     onRequestAddWidget: (AppWidgetProviderInfo, preferredPage: Int, cols: Int, rows: Int, cellWidthDp: Float, cellHeightDp: Float) -> Unit,
@@ -425,6 +495,7 @@ private fun LauncherRoot(
     val homeRevealEvent by viewModel.homeRevealEvent.collectAsStateWithLifecycle()
     val badgesByPackage by NotificationBadgeStore.badgesByPackage.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val rootView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -447,28 +518,50 @@ private fun LauncherRoot(
     var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
     var currentWorkspacePage by remember { mutableIntStateOf(0) }
 
-    // Milestone 3: Start/stop lifecycle-aware At a Glance monitors cleanly
+    // Milestone 3 & 5: Lifecycle-safe monitors pause cleanly on ON_STOP to avoid background wakeups/leaks.
     val latestSettings by rememberUpdatedState(uiState.settings)
     DisposableEffect(lifecycleOwner) {
-        viewModel.torchMonitor.start()
-        viewModel.batteryMonitor.start()
-        viewModel.alarmMonitor.start(latestSettings.alarmShowWindowHours)
-        viewModel.calendarMonitor.start {
-            viewModel.refreshCalendarNow()
+        var monitorsActive = false
+        fun startMonitors() {
+            if (monitorsActive) return
+            monitorsActive = true
+            viewModel.torchMonitor.start()
+            viewModel.batteryMonitor.start()
+            viewModel.alarmMonitor.start(latestSettings.alarmShowWindowHours)
+            viewModel.calendarMonitor.start {
+                viewModel.refreshCalendarNow()
+            }
+        }
+        fun stopMonitors() {
+            if (!monitorsActive) return
+            monitorsActive = false
+            viewModel.torchMonitor.stop()
+            viewModel.batteryMonitor.stop()
+            viewModel.alarmMonitor.stop()
+            viewModel.calendarMonitor.stop()
+        }
+
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startMonitors()
         }
 
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.alarmMonitor.refresh(latestSettings.alarmShowWindowHours)
-                viewModel.batteryMonitor.refreshChargeTime()
-                viewModel.calendarMonitor.start { viewModel.refreshCalendarNow() }
-                viewModel.pruneOrphanedWidgets()
-                LauncherNotificationListenerService.requestRebindIfEnabled(context)
-                scope.launch {
-                    viewModel.hydrationManager.checkDateRollover()
-                    viewModel.calendarMonitor.refreshNextEvent(latestSettings.calendarLookaheadHours)
-                    viewModel.weatherRepository.refreshWeatherIfNeeded(latestSettings, force = false)
+            when (event) {
+                Lifecycle.Event.ON_START -> startMonitors()
+                Lifecycle.Event.ON_RESUME -> {
+                    startMonitors()
+                    viewModel.alarmMonitor.refresh(latestSettings.alarmShowWindowHours)
+                    viewModel.batteryMonitor.refreshChargeTime()
+                    viewModel.pruneOrphanedWidgets()
+                    LauncherNotificationListenerService.requestRebindIfEnabled(context)
+                    scope.launch {
+                        viewModel.hydrationManager.checkDateRollover()
+                        viewModel.calendarMonitor.refreshNextEvent(latestSettings.calendarLookaheadHours)
+                        viewModel.weatherRepository.refreshWeatherIfNeeded(latestSettings, force = false)
+                    }
                 }
+                Lifecycle.Event.ON_STOP -> stopMonitors()
+                else -> Unit
             }
         }
         scope.launch { viewModel.hydrationManager.checkDateRollover() }
@@ -476,10 +569,7 @@ private fun LauncherRoot(
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.torchMonitor.stop()
-            viewModel.batteryMonitor.stop()
-            viewModel.alarmMonitor.stop()
-            viewModel.calendarMonitor.stop()
+            stopMonitors()
         }
     }
 
@@ -525,24 +615,63 @@ private fun LauncherRoot(
         derivedStateOf { drawerProgress.value > 0.25f }
     }
 
-    // Observe WallpaperManager colors so AUTO tone adapts cleanly on bright vs dark wallpapers.
+    // Lifecycle-safe WallpaperManager listener: adapts AUTO tone AND refreshes Material You
+    // dynamic palette + ThemedIconRenderer cache immediately when Wallpaper & style changes.
     var wallpaperSupportsDarkText by remember { mutableStateOf(false) }
-    DisposableEffect(context) {
+    val latestOnPaletteChanged by rememberUpdatedState(onWallpaperPaletteChanged)
+    DisposableEffect(context, lifecycleOwner) {
         val wm = WallpaperManager.getInstance(context)
+        val mainHandler = Handler(Looper.getMainLooper())
+        var listenerRegistered = false
+
         fun readSupport(): Boolean = runCatching {
             val colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
             colors != null && (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
         }.getOrDefault(false)
 
-        wallpaperSupportsDarkText = readSupport()
         val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
             if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
                 wallpaperSupportsDarkText = colors != null &&
                     (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+                latestOnPaletteChanged()
             }
         }
-        runCatching { wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper())) }
-        onDispose { runCatching { wm.removeOnColorsChangedListener(listener) } }
+
+        fun registerListener() {
+            if (listenerRegistered) return
+            wallpaperSupportsDarkText = readSupport()
+            runCatching {
+                wm.addOnColorsChangedListener(listener, mainHandler)
+                listenerRegistered = true
+            }
+        }
+        fun unregisterListener() {
+            if (!listenerRegistered) return
+            runCatching { wm.removeOnColorsChangedListener(listener) }
+            listenerRegistered = false
+        }
+
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            registerListener()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    val prev = wallpaperSupportsDarkText
+                    registerListener()
+                    if (prev != wallpaperSupportsDarkText) {
+                        latestOnPaletteChanged()
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> unregisterListener()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterListener()
+        }
     }
 
     val useDarkAtAGlanceText = when (uiState.settings.atAGlanceTextTone) {
@@ -594,13 +723,13 @@ private fun LauncherRoot(
     val drawerSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = 380f
         )
     }
     val drawerRevealCloseSpring = remember {
         spring<Float>(
-            dampingRatio = 0.85f,
-            stiffness = 420f
+            dampingRatio = 0.88f,
+            stiffness = 440f
         )
     }
 
@@ -815,7 +944,7 @@ private fun LauncherRoot(
     }
 
     val colorScheme = MaterialTheme.colorScheme
-    val (themedBgArgb, themedFgArgb) = remember(colorScheme, isDarkTheme) {
+    val (themedBgArgb, themedFgArgb) = remember(colorScheme, isDarkTheme, wallpaperPaletteVersion) {
         resolveThemedIconPalette(colorScheme, isDarkTheme)
     }
     val badgeUiConfig = remember(
@@ -869,9 +998,9 @@ private fun LauncherRoot(
         val handleDragStopped: (Float) -> Unit = { velocityY ->
             val current = drawerProgress.value
             val shouldOpen = when {
-                velocityY < -700f -> true
-                velocityY > 700f -> false
-                else -> current >= 0.32f
+                velocityY < -520f -> true
+                velocityY > 520f -> false
+                else -> current >= 0.30f
             }
             if (shouldOpen) {
                 openDrawer(requestSearchFocus = false)
@@ -1123,14 +1252,15 @@ private fun LauncherRoot(
                 onRevealEventHandled = viewModel::consumeHomeRevealEvent,
                 getCachedIcon = viewModel::getCachedIcon,
                 loadIcon = viewModel::loadIcon,
-                onAppClick = { app, bounds -> viewModel.launchApp(app, bounds) },
+                onAppClick = { app, bounds -> viewModel.launchApp(app, bounds, rootView) },
                 onPinnedShortcutClick = { pkg, shortcutId, userHandle, bounds ->
                     PinnedShortcutHelper.launchPinnedShortcut(
                         context = context,
                         pkg = pkg,
                         shortcutId = shortcutId,
                         userHandle = userHandle,
-                        sourceBounds = bounds
+                        sourceBounds = bounds,
+                        anchorView = rootView
                     )
                 },
                 onAtAGlanceClick = { SearchIntents.openCalendar(context) },
@@ -1274,7 +1404,7 @@ private fun LauncherRoot(
                     onClearSearch = viewModel::clearSearchQuery,
                     onSearchSubmit = {
                         val firstMatch = uiState.filteredApps.firstOrNull()
-                        if (firstMatch != null && viewModel.launchApp(firstMatch, null)) {
+                        if (firstMatch != null && viewModel.launchApp(firstMatch, null, rootView)) {
                             closeDrawer(clearQuery = true)
                         }
                     },
@@ -1283,7 +1413,7 @@ private fun LauncherRoot(
                     getCachedIcon = viewModel::getCachedIcon,
                     loadIcon = viewModel::loadIcon,
                     onAppClick = { app, bounds ->
-                        if (viewModel.launchApp(app, bounds)) {
+                        if (viewModel.launchApp(app, bounds, rootView)) {
                             closeDrawer(clearQuery = true)
                         }
                     }
@@ -1305,7 +1435,7 @@ private fun LauncherRoot(
                     getCachedIcon = viewModel::getCachedIcon,
                     loadIcon = viewModel::loadIcon,
                     onDismiss = { dragController.openFolderId = null },
-                    onAppClick = { app, bounds -> viewModel.launchApp(app, bounds) },
+                    onAppClick = { app, bounds -> viewModel.launchApp(app, bounds, rootView) },
                     onTitlePersist = { folderId, newTitle ->
                         viewModel.renameFolder(folderId, newTitle)
                     },
@@ -1780,6 +1910,13 @@ private fun LauncherRoot(
                             onSetHydrationAlwaysShow = viewModel::setHydrationAlwaysShowCard,
                             onLogHydrationGlass = viewModel::logHydrationGlass,
                             onResetHydrationToday = viewModel::resetHydrationToday
+                        )
+                    },
+                    backupActions = remember(viewModel) {
+                        BackupRestoreActions(
+                            onExportBackup = viewModel::exportBackup,
+                            onValidateBackup = viewModel::validateBackup,
+                            onApplyBackup = viewModel::applyBackup
                         )
                     }
                 )

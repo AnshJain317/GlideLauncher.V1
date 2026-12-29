@@ -1,11 +1,13 @@
 package com.example.pixelclonelauncher.ui.home
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.Rect
 import android.os.Process
 import android.os.UserHandle
 import android.util.LruCache
+import android.view.View
 import android.widget.Toast
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,12 +83,30 @@ object PinnedShortcutHelper {
         pkg: String,
         shortcutId: String,
         userHandle: UserHandle = Process.myUserHandle(),
-        sourceBounds: Rect? = null
+        sourceBounds: Rect? = null,
+        anchorView: View? = null
     ): Boolean {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             ?: return false
+        val options = if (sourceBounds != null && !sourceBounds.isEmpty && anchorView != null) {
+            val loc = IntArray(2)
+            anchorView.getLocationOnScreen(loc)
+            val startX = (sourceBounds.left - loc[0]).coerceAtLeast(0)
+            val startY = (sourceBounds.top - loc[1]).coerceAtLeast(0)
+            runCatching {
+                ActivityOptions.makeClipRevealAnimation(
+                    anchorView,
+                    startX,
+                    startY,
+                    sourceBounds.width().coerceAtLeast(1),
+                    sourceBounds.height().coerceAtLeast(1)
+                ).toBundle()
+            }.getOrNull()
+        } else {
+            null
+        }
         return try {
-            launcherApps.startShortcut(pkg, shortcutId, sourceBounds, null, userHandle)
+            launcherApps.startShortcut(pkg, shortcutId, sourceBounds, options, userHandle)
             true
         } catch (_: SecurityException) {
             Toast.makeText(context, "Unable to open shortcut", Toast.LENGTH_SHORT).show()

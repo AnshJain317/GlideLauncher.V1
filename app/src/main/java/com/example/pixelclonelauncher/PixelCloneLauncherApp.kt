@@ -15,6 +15,7 @@ class PixelCloneLauncherApp : Application() {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
             appContainer.iconCache.clear()
+            com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer.clear()
         }
     }
 }

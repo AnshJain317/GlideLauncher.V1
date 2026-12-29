@@ -134,8 +134,8 @@ fun resolveThemedIconPalette(colorScheme: ColorScheme, isDarkTheme: Boolean): Pa
 object ThemedIconRenderer {
 
     private const val BYTES_PER_PIXEL = 4
-    private const val MIN_CACHE_BYTES = 6 * 1024 * 1024
-    private const val MAX_CACHE_BYTES = 20 * 1024 * 1024
+    private const val MIN_CACHE_BYTES = 4 * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 12 * 1024 * 1024
 
     private val cache = object : LruCache<String, ImageBitmap>(computeCacheBytes()) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -146,7 +146,7 @@ object ThemedIconRenderer {
 
     private fun computeCacheBytes(): Int {
         val maxMem = Runtime.getRuntime().maxMemory().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        return (maxMem / 16).coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
+        return (maxMem / 24).coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
     }
 
     /** Fast non-blocking lookup safe to invoke directly during composition. */
@@ -488,7 +488,6 @@ object ThemedIconRenderer {
     ): Bitmap {
         val sampleSize = 96
         val sampleBitmap = createBitmap(sampleSize, sampleSize)
-        val sampleCanvas = Canvas(sampleBitmap)
         val sampleCenter = sampleSize / 2f
 
         val isAdaptive = drawable is AdaptiveIconDrawable
@@ -499,7 +498,7 @@ object ThemedIconRenderer {
         val fgBitmap = if (hasForegroundOnly) {
             createBitmap(sampleSize, sampleSize).also { bmp ->
                 val c = Canvas(bmp)
-                val fgDrawable = (drawable as AdaptiveIconDrawable).foreground.mutate()
+                val fgDrawable = drawable.foreground.mutate()
                 c.save()
                 c.scale(1.40f, 1.40f, sampleCenter, sampleCenter)
                 fgDrawable.setBounds(0, 0, sampleSize, sampleSize)
@@ -543,20 +542,18 @@ object ThemedIconRenderer {
             fgStats.transparentRatio > 0.28f &&
             fgStats.brightLowSatRatio < 0.42f
 
-        val bgR = Color.red(bgArgb)
-        val bgG = Color.green(bgArgb)
-        val bgB = Color.blue(bgArgb)
         val fgR = Color.red(fgArgb)
         val fgG = Color.green(fgArgb)
         val fgB = Color.blue(fgArgb)
 
         val glyphPixels = IntArray(totalPixels)
 
-        if (isCleanTransparentFg && fgPixels != null) {
+        if (isCleanTransparentFg) {
+            val cleanFgPixels = fgPixels!!
             // Clean transparent logo/glyph: filter faint soft drop shadows (alpha < 110 -> 0) and
             // ramp edges cleanly (110..175 -> 0..255) so icons render flat, bold, and razor-sharp.
             for (i in 0 until totalPixels) {
-                val p = fgPixels[i]
+                val p = cleanFgPixels[i]
                 val a = Color.alpha(p)
                 if (a < 110) {
                     glyphPixels[i] = Color.TRANSPARENT

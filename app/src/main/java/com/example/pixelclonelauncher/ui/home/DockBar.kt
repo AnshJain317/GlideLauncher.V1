@@ -56,6 +56,8 @@ import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.ui.components.AppIconTile
+import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
+import com.example.pixelclonelauncher.ui.theme.NotificationBadgeUiConfig
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -96,6 +98,7 @@ fun DockBar(
     iconSize: Dp = if (slotCount <= 4) (56 * iconSizeScale).dp else if (slotCount == 5) (52 * iconSizeScale).dp else (48 * iconSizeScale).dp
 ) {
     val safePageCount = dockPageCount.coerceIn(2, 3)
+    val badgeConfig = LocalNotificationBadgeConfig.current
 
     LaunchedEffect(slotCount, swipeableDockPagesEnabled, safePageCount) {
         dragController.dockSlotCount = slotCount
@@ -143,7 +146,7 @@ fun DockBar(
     val containerModifier = Modifier
         .fillMaxWidth()
         .widthIn(max = 560.dp)
-        .heightIn(min = iconSize + 14.dp)
+        .heightIn(min = iconSize + 16.dp)
         .onGloballyPositioned { coords ->
             if (coords.isAttached) {
                 dragController.registerDockRowBounds(coords.boundsInRoot())
@@ -182,6 +185,7 @@ fun DockBar(
                 folderShape = folderShape,
                 iconSizeScale = iconSizeScale,
                 iconSize = iconSize,
+                badgeConfig = badgeConfig,
                 dragController = dragController,
                 getCachedIcon = getCachedIcon,
                 loadIcon = loadIcon,
@@ -352,6 +356,7 @@ fun DockBar(
                     folderShape = folderShape,
                     iconSizeScale = iconSizeScale,
                     iconSize = iconSize,
+                    badgeConfig = badgeConfig,
                     dragController = dragController,
                     getCachedIcon = getCachedIcon,
                     loadIcon = loadIcon,
@@ -374,7 +379,10 @@ fun DockBar(
                 val isCurrent = index == dockPagerState.currentPage
                 val dotWidth by animateDpAsState(
                     targetValue = if (isCurrent) 10.dp else 4.dp,
-                    animationSpec = tween(durationMillis = 180),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
                     label = "dockIndicatorWidth"
                 )
                 Box(
@@ -405,6 +413,7 @@ private fun DockPageRow(
     folderShape: String,
     iconSizeScale: Float,
     iconSize: Dp,
+    badgeConfig: NotificationBadgeUiConfig,
     dragController: LauncherDragController,
     getCachedIcon: (AppInfo) -> AppIconSet?,
     loadIcon: suspend (AppInfo) -> AppIconSet?,
@@ -415,6 +424,11 @@ private fun DockPageRow(
 ) {
     val context = LocalContext.current
     val longPressCtx = dragController.longPressContext
+    val folderChildrenById = remember(workspaceItems) {
+        workspaceItems
+            .filter { it.folderId != null }
+            .groupBy { it.folderId!! }
+    }
 
     Row(
         modifier = modifier,
@@ -434,7 +448,8 @@ private fun DockPageRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = iconSize + 12.dp)
+                    .heightIn(min = iconSize + 14.dp)
+                    .graphicsLayer { clip = false }
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) {
                             dragController.registerDockSlotBounds(
@@ -528,9 +543,14 @@ private fun DockPageRow(
                                     )
                                     .graphicsLayer {
                                         alpha = if (isHidden) 0f else 1f
+                                        clip = false
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
+                                val appBadgeCount = badgeConfig.countForPackage(
+                                    packageName = app.packageName,
+                                    isAppDrawer = false
+                                )
                                 AppIconTile(
                                     app = app,
                                     getCachedIcon = getCachedIcon,
@@ -559,15 +579,17 @@ private fun DockPageRow(
                                     showLabel = false,
                                     overWallpaper = true,
                                     isExternalLongPressed = isLongPressed,
-                                    hapticFeedbackEnabled = hapticFeedbackEnabled
+                                    hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                    badgeCountOverride = appBadgeCount,
+                                    badgeStyleOverride = badgeConfig.style
                                 )
                             }
                         }
                     } else if (item.type == ItemType.FOLDER) {
-                        val childItems = workspaceItems
-                            .filter { it.folderId == item.id.toString() }
+                        val childItems = folderChildrenById[item.id.toString()].orEmpty()
                             .distinctBy { "${it.packageName.orEmpty()}::${it.activityName.orEmpty()}::${it.shortcutId.orEmpty()}" }
                         val childApps = childItems.mapNotNull { findAppForWorkspaceItem(it, allApps) }
+                        val folderBadgeCount = badgeConfig.countForFolder(childApps.map { it.packageName })
                         Box(
                             modifier = Modifier
                                 .registerDragItem(
@@ -605,6 +627,7 @@ private fun DockPageRow(
                                 )
                                 .graphicsLayer {
                                     alpha = if (isHidden) 0f else 1f
+                                    clip = false
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -627,7 +650,9 @@ private fun DockPageRow(
                                 overWallpaper = true,
                                 iconSizeScale = iconSizeScale,
                                 isExternalLongPressed = isLongPressed,
-                                hapticFeedbackEnabled = hapticFeedbackEnabled
+                                hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                badgeCountOverride = folderBadgeCount,
+                                badgeStyleOverride = badgeConfig.style
                             )
                         }
                     }

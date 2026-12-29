@@ -46,8 +46,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.ui.components.NotificationBadgeOverlay
 import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
@@ -102,7 +104,9 @@ fun FolderIcon(
     labelFontScale: Float = 1.0f,
     enableClick: Boolean = true,
     isExternalLongPressed: Boolean = false,
-    hapticFeedbackEnabled: Boolean = false
+    hapticFeedbackEnabled: Boolean = false,
+    badgeCountOverride: Int? = null,
+    badgeStyleOverride: NotificationBadgeStyle? = null
 ) {
     val shape: Shape = when (folderShape) {
         "Squircle" -> RoundedCornerShape(16.dp)
@@ -115,8 +119,8 @@ fun FolderIcon(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enableClick) 0.92f else 1f,
-        animationSpec = spring(stiffness = 650f, dampingRatio = 0.65f),
+        targetValue = if (isPressed && enableClick) 0.94f else 1f,
+        animationSpec = spring(stiffness = 700f, dampingRatio = 0.72f),
         label = "folderPressScale"
     )
     val longPressPulse = remember { Animatable(1f) }
@@ -138,9 +142,11 @@ fun FolderIcon(
     val folderSize = (56 * iconSizeScale).dp
     val badgeConfig = LocalNotificationBadgeConfig.current
     val themedConfig = LocalThemedIconConfig.current
-    val folderBadgeCount = remember(badgeConfig, childApps) {
+    val badgeStyle = badgeStyleOverride ?: badgeConfig.style
+    val computedBadgeCount = remember(badgeConfig, childApps) {
         badgeConfig.countForFolder(childApps.map { it.packageName })
     }
+    val folderBadgeCount = badgeCountOverride ?: computedBadgeCount
     val targetFolderBg = if (themedConfig.enabled && themedConfig.bgArgb != 0) {
         val airyBg = Color(themedConfig.bgArgb)
         val blendFraction = if (themedConfig.isDarkTheme) 0.26f else 0.18f
@@ -167,7 +173,6 @@ fun FolderIcon(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
             .then(
                 if (enableClick) {
                     Modifier.clickable(
@@ -195,6 +200,7 @@ fun FolderIcon(
                     val combinedScale = pressScale * longPressPulse.value
                     scaleX = combinedScale
                     scaleY = combinedScale
+                    clip = false
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -275,12 +281,14 @@ fun FolderIcon(
                 }
             }
 
-            if (folderBadgeCount > 0) {
+            if (folderBadgeCount > 0 && badgeStyle != NotificationBadgeStyle.OFF) {
                 NotificationBadgeOverlay(
                     count = folderBadgeCount,
-                    style = badgeConfig.style,
+                    style = badgeStyle,
                     iconSize = folderSize,
-                    modifier = Modifier.align(Alignment.TopEnd)
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .zIndex(2f)
                 )
             }
         }

@@ -132,6 +132,7 @@ import kotlin.math.roundToInt
         onSetHapticFeedbackEnabled: (Boolean) -> Unit,
         onSetStatusBarIconTint: (String) -> Unit,
         glanceActions: AtAGlanceSettingsActions,
+        backupActions: BackupRestoreActions = BackupRestoreActions(),
         modifier: Modifier = Modifier
     ) {
     var selectedCategory by remember(initialCategory) { mutableStateOf<SettingsCategory?>(initialCategory) }
@@ -217,6 +218,7 @@ import kotlin.math.roundToInt
             onOpenDoubleTapPicker = { showDoubleTapDialog = true },
             onOpenFolderShapePicker = { showFolderShapeDialog = true },
             onOpenAtAGlanceCategory = { selectedCategory = SettingsCategory.AT_A_GLANCE },
+            onOpenBackupRestoreCategory = { selectedCategory = SettingsCategory.BACKUP_RESTORE },
             onOpenWidgetPicker = onOpenWidgetPicker,
             onSetShowAtAGlance = onSetShowAtAGlance,
             onSetHideHomeLabels = onSetHideHomeLabels,
@@ -234,6 +236,8 @@ import kotlin.math.roundToInt
         )
     }
 
+    val backupState = rememberBackupRestoreUiState()
+
     val allSearchEntries = remember { buildSearchEntries() }
     val matchingEntries = remember(searchQuery, allSearchEntries) {
         val q = searchQuery.trim().lowercase()
@@ -249,6 +253,10 @@ import kotlin.math.roundToInt
         }
     }
 
+    BackupRestoreHost(
+        actions = backupActions,
+        state = backupState
+    ) { onRequestExport, onRequestImport ->
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -337,6 +345,9 @@ import kotlin.math.roundToInt
                                 isSystemBlurSupported = isSystemBlurSupported,
                                 actions = actions,
                                 glanceActions = glanceActions,
+                                backupState = backupState,
+                                onRequestExportBackup = onRequestExport,
+                                onRequestImportBackup = onRequestImport,
                                 previewApps = previewApps,
                                 getCachedIcon = getCachedIcon,
                                 loadIcon = loadIcon,
@@ -346,6 +357,7 @@ import kotlin.math.roundToInt
                 }
             }
         }
+    }
     }
 
     if (showShortcutDialog) {
@@ -541,6 +553,9 @@ private fun SettingsCategoryDetail(
     isSystemBlurSupported: Boolean,
     actions: SettingsActions,
     glanceActions: AtAGlanceSettingsActions,
+    backupState: BackupRestoreUiState,
+    onRequestExportBackup: () -> Unit,
+    onRequestImportBackup: () -> Unit,
     previewApps: List<AppInfo>,
     getCachedIcon: (AppInfo) -> AppIconSet?,
     loadIcon: suspend (AppInfo) -> AppIconSet?,
@@ -788,14 +803,12 @@ private fun SettingsCategoryDetail(
             }
 
             SettingsCategory.BACKUP_RESTORE -> {
-                item { SettingsSectionHeader("Planned for Milestone 5") }
-                item {
-                    SettingsCardGroup {
-                        SettingsPlaceholderRow("Export JSON backup", "Save workspace layout & settings", "M5")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Import JSON backup", "Restore from previous backup file", "M5")
-                    }
-                }
+                backupRestoreSettingsItems(
+                    settings = settings,
+                    state = backupState,
+                    onRequestExport = onRequestExportBackup,
+                    onRequestImport = onRequestImportBackup
+                )
             }
         }
     }
@@ -1091,7 +1104,11 @@ private fun RenderSettingEntry(
         )
         SettingId.PLACEHOLDER_WIDGETS -> SettingsPlaceholderRow("Widget corner radius & padding", "Coming in next milestone", "M4")
         SettingId.PLACEHOLDER_GESTURES -> SettingsPlaceholderRow("Home swipe gestures", "Coming in next milestone", "M3")
-        SettingId.PLACEHOLDER_BACKUP -> SettingsPlaceholderRow("Export & import JSON backup", "Coming in next milestone", "M5")
+        SettingId.PLACEHOLDER_BACKUP -> SettingsChoiceRow(
+            title = "Export & import JSON backup",
+            currentValue = "Save or restore full layout & settings",
+            onClick = actions.onOpenBackupRestoreCategory
+        )
         SettingId.PLACEHOLDER_ICON_PACKS -> SettingsPlaceholderRow("Icon packs & themed icons", "Coming in next milestone", "M5")
     }
 }
@@ -1122,6 +1139,7 @@ private data class SettingsActions(
     val onOpenDoubleTapPicker: () -> Unit,
     val onOpenFolderShapePicker: () -> Unit,
     val onOpenAtAGlanceCategory: () -> Unit,
+    val onOpenBackupRestoreCategory: () -> Unit,
     val onOpenWidgetPicker: () -> Unit,
     val onSetShowAtAGlance: (Boolean) -> Unit,
     val onSetHideHomeLabels: (Boolean) -> Unit,

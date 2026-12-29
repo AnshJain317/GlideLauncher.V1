@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.TypedValue
 import com.example.pixelclonelauncher.data.apps.AppIconCache
 import com.example.pixelclonelauncher.data.apps.AppRepository
+import com.example.pixelclonelauncher.data.backup.LauncherBackupManager
 import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
 import com.example.pixelclonelauncher.data.glance.CalendarMonitor
@@ -81,5 +82,15 @@ class AppContainer(context: Context) {
     // Milestone 4A: Android AppWidget Host Manager
     val widgetHostManager by lazy {
         WidgetHostManager(appContext)
+    }
+
+    // Milestone 5: Zero-dependency JSON Backup & Restore Manager
+    val backupManager by lazy {
+        LauncherBackupManager(
+            context = appContext,
+            preferencesDataStore = preferencesDataStore,
+            workspaceItemDao = workspaceItemDao,
+            widgetHostManager = widgetHostManager
+        )
     }
 }

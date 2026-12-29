@@ -141,6 +141,24 @@ class LauncherAppWidgetHostView(
     }
 
     /**
+     * Clears any cached Material You color-resource overrides on API 31+ so fresh dynamic
+     * palette colors apply cleanly.
+     */
+    fun clearColorOverrides() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { resetColorResources() }
+        }
+    }
+
+    /**
+     * Forces the next [notifyWidgetSize] call to re-dispatch dimensions even if unchanged.
+     */
+    fun invalidateReportedSize() {
+        lastReportedWidthDp = -1f
+        lastReportedHeightDp = -1f
+    }
+
+    /**
      * Reports updated widget dimensions in dp to the system AppWidgetManager, throttled so
      * identical sizes aren't re-dispatched every frame.
      */

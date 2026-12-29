@@ -9,6 +9,10 @@ import com.example.pixelclonelauncher.AppContainer
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.apps.AppRepository
+import com.example.pixelclonelauncher.data.backup.BackupRestoreResult
+import com.example.pixelclonelauncher.data.backup.BackupValidationResult
+import com.example.pixelclonelauncher.data.backup.LauncherBackupManager
+import com.example.pixelclonelauncher.data.backup.ParsedBackup
 import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
 import com.example.pixelclonelauncher.data.glance.CalendarMonitor
@@ -79,7 +83,8 @@ class LauncherViewModel(
     val alarmMonitor: AlarmMonitor,
     val batteryMonitor: BatteryMonitor,
     val hydrationManager: HydrationManager,
-    val widgetHostManager: WidgetHostManager
+    val widgetHostManager: WidgetHostManager,
+    val backupManager: LauncherBackupManager
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -717,11 +722,9 @@ class LauncherViewModel(
                 ).toInt()
                 id to placement.page
             }
-            if (inserted != null) {
-                val (id, page) = inserted
-                _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
-                onAdded?.invoke(id, page)
-            }
+            val (id, page) = inserted
+            _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
+            onAdded?.invoke(id, page)
         }
     }
 
@@ -760,11 +763,9 @@ class LauncherViewModel(
                 ).toInt()
                 id to placement.page
             }
-            if (inserted != null) {
-                val (id, page) = inserted
-                _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
-                onAdded?.invoke(id, page)
-            }
+            val (id, page) = inserted
+            _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
+            onAdded?.invoke(id, page)
         }
     }
 
@@ -778,8 +779,12 @@ class LauncherViewModel(
         searchQuery.value = ""
     }
 
-    fun launchApp(app: AppInfo, sourceBounds: Rect?): Boolean {
-        val launched = appRepository.appLauncher.launch(app, sourceBounds)
+    fun launchApp(app: AppInfo, sourceBounds: Rect?, anchorView: android.view.View? = null): Boolean {
+        val launched = appRepository.appLauncher.launch(
+            app = app,
+            sourceBounds = sourceBounds,
+            anchorView = anchorView
+        )
         if (launched) {
             viewModelScope.launch {
                 preferencesDataStore.recordAppLaunch(app.statsKey)
@@ -1214,6 +1219,28 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setShowChargingCard(show) }
     }
 
+    // Milestone 5: JSON Backup & Restore
+    fun exportBackup(uri: android.net.Uri, onComplete: (Result<Long>) -> Unit) {
+        viewModelScope.launch {
+            onComplete(backupManager.exportToUri(uri))
+        }
+    }
+
+    fun validateBackup(uri: android.net.Uri, onResult: (BackupValidationResult) -> Unit) {
+        viewModelScope.launch {
+            onResult(backupManager.readAndValidate(uri))
+        }
+    }
+
+    fun applyBackup(backup: ParsedBackup, onComplete: (Result<BackupRestoreResult>) -> Unit) {
+        viewModelScope.launch {
+            val res = workspaceMutex.withLock {
+                backupManager.applyBackup(backup)
+            }
+            onComplete(res)
+        }
+    }
+
     // Milestone 3: Hydration Tracker
     fun setHydrationEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesDataStore.setHydrationEnabled(enabled) }
@@ -1360,7 +1387,8 @@ class LauncherViewModel(
                         alarmMonitor = appContainer.alarmMonitor,
                         batteryMonitor = appContainer.batteryMonitor,
                         hydrationManager = appContainer.hydrationManager,
-                        widgetHostManager = appContainer.widgetHostManager
+                        widgetHostManager = appContainer.widgetHostManager,
+                        backupManager = appContainer.backupManager
                     ) as T
                 }
             }

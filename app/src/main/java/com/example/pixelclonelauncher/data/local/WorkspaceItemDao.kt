@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -37,6 +38,42 @@ interface WorkspaceItemDao {
     @Query("DELETE FROM workspace_items WHERE folderId = :folderId")
     suspend fun deleteByFolderId(folderId: String)
 
+    @Query("DELETE FROM workspace_items")
+    suspend fun clearAllItems()
+
     @Query("SELECT COUNT(*) FROM workspace_items")
     suspend fun getItemCount(): Int
+
+    /**
+     * Atomically replaces every workspace, dock, folder, and widget row inside one transaction.
+     * Folder child rows are remapped via [parentFolderKey] so restored folders preserve their children.
+     */
+    @Transaction
+    suspend fun replaceAllFromBackup(
+        topLevelItems: List<WorkspaceItemEntity>,
+        folderTempKeyByIndex: Map<Int, String>,
+        childrenByFolderTempKey: Map<String, List<WorkspaceItemEntity>>
+    ) {
+        clearAllItems()
+        topLevelItems.forEachIndexed { idx, item ->
+            val insertedId = insertItem(item)
+            val tempKey = folderTempKeyByIndex[idx]
+            if (tempKey != null) {
+                val children = childrenByFolderTempKey[tempKey].orEmpty()
+                if (children.isNotEmpty()) {
+                    val mapped = children.mapIndexed { childIdx, child ->
+                        child.copy(
+                            id = 0,
+                            folderId = insertedId.toString(),
+                            pageIndex = item.pageIndex,
+                            cellX = childIdx,
+                            cellY = 0,
+                            container = item.container
+                        )
+                    }
+                    insertItems(mapped)
+                }
+            }
+        }
+    }
 }

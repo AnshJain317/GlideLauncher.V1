@@ -171,7 +171,9 @@ data class LauncherSettings(
     val hydrationLastDrinkMillis: Long = 0L,
     val hydrationAnchorMillis: Long = 0L,
     val hydrationSnoozeUntilMillis: Long = 0L,
-    val hydrationLastResetDate: String = ""
+    val hydrationLastResetDate: String = "",
+    // Backup & Restore (M5)
+    val lastBackupTimestampMillis: Long = 0L
 )
 
 /**

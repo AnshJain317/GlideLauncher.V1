@@ -71,6 +71,7 @@ fun PixelCloneLauncherTheme(
     themeOverride: String = "System",
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    paletteVersion: Int = 0,
     content: @Composable () -> Unit
 ) {
     val configuration = LocalConfiguration.current
@@ -82,7 +83,13 @@ fun PixelCloneLauncherTheme(
         else -> darkTheme
     }
 
-    val colorScheme = remember(useDarkTheme, dynamicColor, configuration.uiMode, configuration.screenLayout) {
+    val colorScheme = remember(
+        useDarkTheme,
+        dynamicColor,
+        paletteVersion,
+        configuration.uiMode,
+        configuration.screenLayout
+    ) {
         when {
             dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

@@ -13,6 +13,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.WorkspaceItemDao
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -43,10 +47,20 @@ class WidgetHostManager(context: Context) {
     val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(appContext)
 
     private val hostViewCache = ConcurrentHashMap<Int, LauncherAppWidgetHostView>()
+    private val hostViewThemeVersion = ConcurrentHashMap<Int, Int>()
+    private val _themeVersion = MutableStateFlow(0)
+    val themeVersion: StateFlow<Int> = _themeVersion.asStateFlow()
+
+    @Volatile
+    private var isListening = false
+
+    @Volatile
+    private var lastThemedContextRef: WeakReference<Context>? = null
 
     fun startListening() {
         try {
             widgetHost.startListening()
+            isListening = true
         } catch (_: Exception) {
             // Host listening may transiently fail before binder settles; ignore safely.
         }
@@ -57,6 +71,8 @@ class WidgetHostManager(context: Context) {
             widgetHost.stopListening()
         } catch (_: Exception) {
             // Safe shutdown guard.
+        } finally {
+            isListening = false
         }
     }
 
@@ -69,6 +85,7 @@ class WidgetHostManager(context: Context) {
 
     fun deleteWidgetId(appWidgetId: Int) {
         if (appWidgetId < 0) return
+        hostViewThemeVersion.remove(appWidgetId)
         hostViewCache.remove(appWidgetId)?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
         }
@@ -76,23 +93,64 @@ class WidgetHostManager(context: Context) {
     }
 
     /**
-     * Returns a cached [LauncherAppWidgetHostView] for [appWidgetId] without detaching it
-     * prematurely. Use [attachHostView] to safely move it into a per-slot [FrameLayout] holder.
+     * Returns a cached [LauncherAppWidgetHostView] for [appWidgetId] matching the current
+     * [themeVersion], inflating with the freshest themed [activityContext] whenever missing
+     * or stale. Use [attachHostView] to safely move it into a per-slot [FrameLayout] holder.
      */
     fun getOrCreateHostView(
         activityContext: Context,
         appWidgetId: Int,
         info: AppWidgetProviderInfo
     ): LauncherAppWidgetHostView {
-        val view = hostViewCache[appWidgetId] ?: run {
-            val created = widgetHost.createView(activityContext, appWidgetId, info)
+        val currentVersion = _themeVersion.value
+        val existing = hostViewCache[appWidgetId]
+        val existingVersion = hostViewThemeVersion[appWidgetId]
+        val view = if (existing != null && existingVersion == currentVersion) {
+            existing
+        } else {
+            if (existing != null) {
+                existing.clearColorOverrides()
+                (existing.parent as? ViewGroup)?.removeView(existing)
+                hostViewCache.remove(appWidgetId)
+                hostViewThemeVersion.remove(appWidgetId)
+            }
+            val inflateContext = lastThemedContextRef?.get()
+                ?.takeIf { it === activityContext }
+                ?: activityContext
+            val created = widgetHost.createView(inflateContext, appWidgetId, info)
                 as? LauncherAppWidgetHostView
-                ?: LauncherAppWidgetHostView(activityContext)
+                ?: LauncherAppWidgetHostView(inflateContext)
+            created.clearColorOverrides()
+            created.invalidateReportedSize()
             hostViewCache[appWidgetId] = created
+            hostViewThemeVersion[appWidgetId] = currentVersion
             created
         }
         view.resetVisualState()
         return view
+    }
+
+    /**
+     * Forces every cached widget host view across all workspace pages to re-inflate with
+     * fresh Material You dynamic system colors without deleting any `appWidgetId` bindings.
+     */
+    fun refreshDynamicColors(activityContext: Context) {
+        lastThemedContextRef = WeakReference(activityContext)
+
+        val snapshot = hostViewCache.values.toList()
+        hostViewCache.clear()
+        hostViewThemeVersion.clear()
+        for (view in snapshot) {
+            view.clearColorOverrides()
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+
+        if (isListening) {
+            stopListening()
+            startListening()
+        }
+
+        _themeVersion.value = _themeVersion.value + 1
     }
 
     /**
@@ -142,9 +200,11 @@ class WidgetHostManager(context: Context) {
 
     fun clearHostViewCache() {
         hostViewCache.values.forEach { view ->
+            view.clearColorOverrides()
             (view.parent as? ViewGroup)?.removeView(view)
         }
         hostViewCache.clear()
+        hostViewThemeVersion.clear()
     }
 
     fun buildSizeOptions(widthDp: Float, heightDp: Float): Bundle = Bundle().apply {
@@ -178,9 +238,7 @@ class WidgetHostManager(context: Context) {
     ): Intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
-        info.profile?.let { profile ->
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, profile)
-        }
+        putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
         if (options != null) {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
         }
@@ -201,6 +259,7 @@ class WidgetHostManager(context: Context) {
             }
 
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                @Suppress("DEPRECATION")
                 ActivityOptions.makeBasic()
                     .setPendingIntentBackgroundActivityStartMode(
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED

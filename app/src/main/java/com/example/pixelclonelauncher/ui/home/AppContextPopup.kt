@@ -106,7 +106,7 @@ private data class PopupMetadata(
 )
 
 private data class PillIconAction(
-    @DrawableRes val iconRes: Int,
+    @param:DrawableRes val iconRes: Int,
     val contentDescription: String,
     val onClick: () -> Unit
 )
@@ -223,7 +223,7 @@ fun AppContextPopup(
     val tier2Progress = remember(contextState) { Animatable(0f) } // Labeled actions card
     val tier1Progress = remember(contextState) { Animatable(0f) } // Top icon pill
     val expressiveSpring = remember {
-        spring<Float>(dampingRatio = 0.72f, stiffness = 520f)
+        spring<Float>(dampingRatio = 0.78f, stiffness = 560f)
     }
 
     LaunchedEffect(contextState) {
@@ -231,11 +231,11 @@ fun AppContextPopup(
             tier3Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
         launch {
-            delay(30L)
+            delay(24L)
             tier2Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
         launch {
-            delay(60L)
+            delay(48L)
             tier1Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
     }
@@ -244,7 +244,7 @@ fun AppContextPopup(
         if (isDismissing) return
         isDismissing = true
         scope.launch {
-            val exitSpec = tween<Float>(durationMillis = 135)
+            val exitSpec = tween<Float>(durationMillis = 115)
             launch { tier1Progress.animateTo(0f, animationSpec = exitSpec) }
             launch { tier2Progress.animateTo(0f, animationSpec = exitSpec) }
             tier3Progress.animateTo(0f, animationSpec = exitSpec)
@@ -1156,7 +1156,7 @@ private fun loadAppWidgets(
     val manager = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
         ?: return emptyList()
     return runCatching {
-        manager.getInstalledProvidersForPackage(packageName, userHandle).orEmpty()
+        manager.getInstalledProvidersForPackage(packageName, userHandle)
     }.getOrDefault(emptyList())
 }
 
