@@ -2530,7 +2530,7 @@ private fun LauncherRoot(
                     title = { Text("Enable Accessibility Service") },
                     text = {
                         Text(
-                            "To lock the screen on double-tap without root, enable PixelCloneLauncher Gestures in Accessibility settings. It cannot read screen content."
+                            "To lock the screen on double-tap without root, enable Glide Launcher Gestures in Accessibility settings. It cannot read screen content."
                         )
                     },
                     confirmButton = {

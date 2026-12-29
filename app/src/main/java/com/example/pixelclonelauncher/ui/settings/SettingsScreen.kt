@@ -1595,8 +1595,8 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         SettingId.DEFAULT_HOME_APP,
         SettingsCategory.GENERAL_THEMING,
         "Default home app",
-        "Set PixelClone as your default Home launcher",
-        "default home launcher role switch pixel app"
+        "Set Glide Launcher as your default Home launcher",
+        "default home launcher role switch glide app"
     ),
     SearchableSettingEntry(
         SettingId.STATUS_BAR_TINT,

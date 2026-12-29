@@ -30,7 +30,8 @@ local.properties
 .idea/shelf/
 .idea/httpRequests/
 
-# Signing keys (never commit secrets)
+# Signing keys & credentials (never commit secrets)
+keystore.properties
 *.jks
 *.keystore
 

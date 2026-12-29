@@ -31,7 +31,7 @@ import androidx.core.graphics.createBitmap
 import com.example.pixelclonelauncher.R
 
 /**
- * Lightweight Material You first-launch prompt asking new users to set PixelClone as their
+ * Lightweight Material You first-launch prompt asking new users to set Glide Launcher as their
  * default Home app without nagging on subsequent launches.
  */
 @Composable
@@ -72,7 +72,7 @@ fun DefaultHomePromptDialog(
         },
         title = {
             Text(
-                text = "Make PixelClone your default Home app?",
+                text = "Make Glide Launcher your default Home app?",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
