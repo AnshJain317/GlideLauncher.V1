@@ -127,7 +127,8 @@ class LauncherPreferencesDataStore(context: Context) {
             hydrationAnchorMillis = prefs[KEY_HYDRATION_ANCHOR_MS] ?: 0L,
             hydrationSnoozeUntilMillis = prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] ?: 0L,
             hydrationLastResetDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: "",
-            lastBackupTimestampMillis = prefs[KEY_LAST_BACKUP_TIMESTAMP_MS] ?: 0L
+            lastBackupTimestampMillis = prefs[KEY_LAST_BACKUP_TIMESTAMP_MS] ?: 0L,
+            hasPromptedDefaultHome = prefs[KEY_HAS_PROMPTED_DEFAULT_HOME] ?: false
         )
     }
 
@@ -526,6 +527,10 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_LAST_BACKUP_TIMESTAMP_MS] = timestampMillis }
     }
 
+    suspend fun setHasPromptedDefaultHome(prompted: Boolean) {
+        dataStore.edit { it[KEY_HAS_PROMPTED_DEFAULT_HOME] = prompted }
+    }
+
     /**
      * Atomically applies all restored [LauncherSettings] preferences while preserving local
      * [KEY_LAST_BACKUP_TIMESTAMP_MS] and leaving ephemeral weather/demo flags clean.
@@ -757,6 +762,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_HYDRATION_SNOOZE_UNTIL_MS = longPreferencesKey("hydration_snooze_until_ms")
         private val KEY_HYDRATION_LAST_RESET_DATE = stringPreferencesKey("hydration_last_reset_date")
         private val KEY_LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
+        private val KEY_HAS_PROMPTED_DEFAULT_HOME = booleanPreferencesKey("has_prompted_default_home")
 
         private const val FIELD_COUNT = "c"
         private const val FIELD_LAST_LAUNCHED = "t"

@@ -61,6 +61,7 @@ data class HomeRevealEvent(
 @Immutable
 data class LauncherUiState(
     val isLoading: Boolean = true,
+    val settingsLoaded: Boolean = false,
     val allApps: List<AppInfo> = emptyList(),
     val filteredApps: List<AppInfo> = emptyList(),
     val dockApps: List<AppInfo> = emptyList(),
@@ -148,6 +149,7 @@ class LauncherViewModel(
 
         LauncherUiState(
             isLoading = isLoading,
+            settingsLoaded = true,
             allApps = allApps,
             filteredApps = filterApps(allApps, query),
             dockApps = dockApps,
@@ -836,6 +838,10 @@ class LauncherViewModel(
 
     fun setStatusBarIconTint(tint: String) {
         viewModelScope.launch { preferencesDataStore.setStatusBarIconTint(tint) }
+    }
+
+    fun setHasPromptedDefaultHome(prompted: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHasPromptedDefaultHome(prompted) }
     }
 
     fun setShowDockBackground(show: Boolean) {

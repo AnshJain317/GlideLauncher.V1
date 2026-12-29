@@ -1,5 +1,6 @@
 package com.example.pixelclonelauncher
 
+import android.app.Activity
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
@@ -14,12 +15,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +76,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -125,6 +129,8 @@ import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.service.LauncherAccessibilityService
 import com.example.pixelclonelauncher.ui.LauncherViewModel
 import com.example.pixelclonelauncher.ui.components.AppIconTile
+import com.example.pixelclonelauncher.ui.components.DefaultHomePromptDialog
+import com.example.pixelclonelauncher.util.DefaultHomeHelper
 import com.example.pixelclonelauncher.ui.drawer.AppDrawerSheet
 import com.example.pixelclonelauncher.ui.home.ActiveDrag
 import com.example.pixelclonelauncher.ui.home.ActiveDragLayer
@@ -517,6 +523,52 @@ private fun LauncherRoot(
     var widgetPickerFilterPkg by remember { mutableStateOf<String?>(null) }
     var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
     var currentWorkspacePage by remember { mutableIntStateOf(0) }
+    var isDefaultHome by remember { mutableStateOf(DefaultHomeHelper.isDefaultHomeLauncher(context)) }
+    var showDefaultHomePrompt by remember { mutableStateOf(false) }
+    var hasEvaluatedDefaultHomePrompt by remember { mutableStateOf(false) }
+    var roleRequestLaunchedAtMs by remember { mutableLongStateOf(0L) }
+
+    val defaultHomeRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val elapsedMs = if (roleRequestLaunchedAtMs > 0L) {
+            SystemClock.elapsedRealtime() - roleRequestLaunchedAtMs
+        } else {
+            Long.MAX_VALUE
+        }
+        roleRequestLaunchedAtMs = 0L
+        val nowDefault = DefaultHomeHelper.isDefaultHomeLauncher(context)
+        isDefaultHome = nowDefault
+        if (result.resultCode == Activity.RESULT_CANCELED && !nowDefault && elapsedMs < 250L) {
+            DefaultHomeHelper.openHomeSettingsFallback(context)
+        }
+    }
+
+    val requestDefaultHome: () -> Unit = {
+        val roleIntent = DefaultHomeHelper.createRoleRequestIntent(context)
+        if (roleIntent != null) {
+            roleRequestLaunchedAtMs = SystemClock.elapsedRealtime()
+            runCatching {
+                defaultHomeRoleLauncher.launch(roleIntent)
+            }.onFailure {
+                roleRequestLaunchedAtMs = 0L
+                DefaultHomeHelper.openHomeSettingsFallback(context)
+            }
+        } else {
+            DefaultHomeHelper.openHomeSettingsFallback(context)
+        }
+    }
+
+    // Evaluate cold-start prompt exactly once after DataStore finishes loading preferences.
+    LaunchedEffect(uiState.settingsLoaded) {
+        if (uiState.settingsLoaded && !hasEvaluatedDefaultHomePrompt) {
+            hasEvaluatedDefaultHomePrompt = true
+            isDefaultHome = DefaultHomeHelper.isDefaultHomeLauncher(context)
+            if (!isDefaultHome && !uiState.settings.hasPromptedDefaultHome) {
+                showDefaultHomePrompt = true
+            }
+        }
+    }
 
     // Milestone 3 & 5: Lifecycle-safe monitors pause cleanly on ON_STOP to avoid background wakeups/leaks.
     val latestSettings by rememberUpdatedState(uiState.settings)
@@ -550,6 +602,7 @@ private fun LauncherRoot(
                 Lifecycle.Event.ON_START -> startMonitors()
                 Lifecycle.Event.ON_RESUME -> {
                     startMonitors()
+                    isDefaultHome = DefaultHomeHelper.isDefaultHomeLauncher(context)
                     viewModel.alarmMonitor.refresh(latestSettings.alarmShowWindowHours)
                     viewModel.batteryMonitor.refreshChargeTime()
                     viewModel.pruneOrphanedWidgets()
@@ -1941,6 +1994,22 @@ private fun LauncherRoot(
                             onValidateBackup = viewModel::validateBackup,
                             onApplyBackup = viewModel::applyBackup
                         )
+                    },
+                    isDefaultHome = isDefaultHome,
+                    onDefaultHomeClick = requestDefaultHome
+                )
+            }
+
+            if (showDefaultHomePrompt) {
+                DefaultHomePromptDialog(
+                    onSetAsDefault = {
+                        viewModel.setHasPromptedDefaultHome(true)
+                        showDefaultHomePrompt = false
+                        requestDefaultHome()
+                    },
+                    onNotNow = {
+                        viewModel.setHasPromptedDefaultHome(true)
+                        showDefaultHomePrompt = false
                     }
                 )
             }
