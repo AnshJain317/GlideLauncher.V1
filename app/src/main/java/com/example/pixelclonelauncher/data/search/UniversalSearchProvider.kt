@@ -635,7 +635,11 @@ class UniversalSearchProvider(
                 id = "notifications",
                 title = "Notifications",
                 subtitle = "App alerts, history & bubbles",
-                intentAction = Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS,
+                intentAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+                } else {
+                    Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                },
                 keywords = listOf("notifications", "alerts", "badges", "sound", "banners"),
                 fallbackAction = Settings.ACTION_SETTINGS
             ),

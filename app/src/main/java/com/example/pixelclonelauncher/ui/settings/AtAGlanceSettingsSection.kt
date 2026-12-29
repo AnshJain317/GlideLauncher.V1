@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -751,7 +752,7 @@ private fun HourStepper(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = String.format("%02d:00", hour),
+                text = String.format(Locale.US, "%02d:00", hour),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
             )
         }

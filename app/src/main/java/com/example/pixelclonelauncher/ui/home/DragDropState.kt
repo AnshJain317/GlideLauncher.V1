@@ -32,6 +32,7 @@ enum class DragSource {
 enum class ActiveDragLayer {
     HOME,
     DRAWER,
+    DRAWER_FOLDER,
     FOLDER,
     BLOCKED
 }
@@ -59,7 +60,8 @@ data class DraggableItemInfo(
     val displayApp: AppInfo? = null,
     val folderChildApps: List<AppInfo> = emptyList(),
     val label: String = "",
-    val pageIndex: Int = 0
+    val pageIndex: Int = 0,
+    val isDrawerFolderItem: Boolean = false
 )
 
 /**
@@ -271,6 +273,7 @@ class LauncherDragController {
         if (activeLayer == ActiveDragLayer.BLOCKED) return null
 
         // When Drawer is open, ignore items scrolled outside the visible grid viewport (e.g. under search bar).
+        // Drawer-folder popup tiles float above the drawer grid, so do not clip them to drawerGridBoundsRoot.
         if (activeLayer == ActiveDragLayer.DRAWER) {
             val drawerBounds = drawerGridBoundsRoot
             if (drawerBounds != null && !drawerBounds.contains(pointRoot)) {
@@ -289,7 +292,8 @@ class LauncherDragController {
             val matchesLayer = when (activeLayer) {
                 ActiveDragLayer.BLOCKED -> false
                 ActiveDragLayer.FOLDER -> info.source == DragSource.FOLDER
-                ActiveDragLayer.DRAWER -> info.source == DragSource.DRAWER
+                ActiveDragLayer.DRAWER_FOLDER -> info.source == DragSource.DRAWER && info.isDrawerFolderItem
+                ActiveDragLayer.DRAWER -> info.source == DragSource.DRAWER && !info.isDrawerFolderItem
                 ActiveDragLayer.HOME -> when (info.source) {
                     DragSource.WORKSPACE -> info.pageIndex == currentWorkspacePage
                     DragSource.DOCK -> if (swipeableDockPagesEnabled) info.pageIndex == currentDockPage else true

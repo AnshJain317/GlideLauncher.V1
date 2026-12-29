@@ -5,6 +5,7 @@ import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -86,6 +87,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -120,6 +122,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -240,6 +243,11 @@ class MainActivity : ComponentActivity() {
 
         val appContainer = (application as PixelCloneLauncherApp).appContainer
         widgetHostManager = appContainer.widgetHostManager
+        activeViewModel = ViewModelProvider(
+            this,
+            LauncherViewModel.factory(appContainer)
+        )[LauncherViewModel::class.java]
+        restorePendingWidgetState(savedInstanceState)
         lastPaletteSignature = computeSystemPaletteSignature(this)
 
         setContent {
@@ -270,6 +278,49 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            outState.putInt(KEY_PENDING_WIDGET_ID, pendingWidgetId)
+            pendingProviderInfo?.provider?.flattenToString()?.let { component ->
+                outState.putString(KEY_PENDING_PROVIDER_COMPONENT, component)
+            }
+            outState.putInt(KEY_PENDING_SPAN_X, pendingSpanX)
+            outState.putInt(KEY_PENDING_SPAN_Y, pendingSpanY)
+            outState.putInt(KEY_PENDING_PREFERRED_PAGE, pendingPreferredPage)
+            outState.putInt(KEY_PENDING_GRID_COLS, pendingGridCols)
+            outState.putInt(KEY_PENDING_GRID_ROWS, pendingGridRows)
+        }
+    }
+
+    private fun restorePendingWidgetState(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) return
+        val restoredWidgetId = savedInstanceState.getInt(
+            KEY_PENDING_WIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        )
+        if (restoredWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+
+        val component = savedInstanceState
+            .getString(KEY_PENDING_PROVIDER_COMPONENT)
+            ?.let { ComponentName.unflattenFromString(it) }
+        val restoredProvider = component?.let { comp ->
+            runCatching {
+                widgetHostManager.appWidgetManager.installedProviders.firstOrNull {
+                    it.provider == comp
+                }
+            }.getOrNull()
+        } ?: widgetHostManager.getAppWidgetInfo(restoredWidgetId)
+
+        pendingWidgetId = restoredWidgetId
+        pendingProviderInfo = restoredProvider
+        pendingSpanX = savedInstanceState.getInt(KEY_PENDING_SPAN_X, 1)
+        pendingSpanY = savedInstanceState.getInt(KEY_PENDING_SPAN_Y, 1)
+        pendingPreferredPage = savedInstanceState.getInt(KEY_PENDING_PREFERRED_PAGE, 0)
+        pendingGridCols = savedInstanceState.getInt(KEY_PENDING_GRID_COLS, 4)
+        pendingGridRows = savedInstanceState.getInt(KEY_PENDING_GRID_ROWS, 5)
     }
 
     override fun onStart() {
@@ -329,6 +380,13 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val PALETTE_RECHECK_DELAY_MS = 250L
+        const val KEY_PENDING_WIDGET_ID = "pending_widget_id"
+        const val KEY_PENDING_PROVIDER_COMPONENT = "pending_provider_component"
+        const val KEY_PENDING_SPAN_X = "pending_span_x"
+        const val KEY_PENDING_SPAN_Y = "pending_span_y"
+        const val KEY_PENDING_PREFERRED_PAGE = "pending_preferred_page"
+        const val KEY_PENDING_GRID_COLS = "pending_grid_cols"
+        const val KEY_PENDING_GRID_ROWS = "pending_grid_rows"
     }
 
     @Deprecated("Required for AppWidgetHost.startAppWidgetConfigureActivityForResult")
@@ -542,13 +600,13 @@ private fun LauncherRoot(
     var hasAutoFocusedForCurrentOpen by remember { mutableStateOf(false) }
     var openDrawerFolderId by remember { mutableStateOf<String?>(null) }
     var showHomeMenu by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var settingsInitialCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsInitialCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var showLockAccessibilityDialog by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var widgetPickerFilterPkg by remember { mutableStateOf<String?>(null) }
     var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
-    var currentWorkspacePage by remember { mutableIntStateOf(0) }
+    var currentWorkspacePage by rememberSaveable { mutableIntStateOf(0) }
     var isDefaultHome by remember { mutableStateOf(DefaultHomeHelper.isDefaultHomeLauncher(context)) }
     var showDefaultHomePrompt by remember { mutableStateOf(false) }
     var hasEvaluatedDefaultHomePrompt by remember { mutableStateOf(false) }
@@ -1401,6 +1459,7 @@ private fun LauncherRoot(
                                 dragController.activeWidgetMove != null ||
                                 dragController.customizeItem != null ||
                                 dragController.longPressContext != null -> ActiveDragLayer.BLOCKED
+                            latestOpenDrawerFolderId != null -> ActiveDragLayer.DRAWER_FOLDER
                             dragController.openFolderId != null -> ActiveDragLayer.FOLDER
                             latestIsDrawerOpen -> ActiveDragLayer.DRAWER
                             else -> ActiveDragLayer.HOME
@@ -1881,6 +1940,16 @@ private fun LauncherRoot(
                     loadIcon = viewModel::loadIcon,
                     onDismiss = { dragController.openFolderId = null },
                     onAppClick = { app, bounds -> viewModel.launchApp(app, bounds, rootView) },
+                    onPinnedShortcutClick = { pkg, shortcutId, userHandle, bounds ->
+                        PinnedShortcutHelper.launchPinnedShortcut(
+                            context = context,
+                            pkg = pkg,
+                            shortcutId = shortcutId,
+                            userHandle = userHandle,
+                            sourceBounds = bounds,
+                            anchorView = rootView
+                        )
+                    },
                     onTitlePersist = { folderId, newTitle ->
                         viewModel.renameFolder(folderId, newTitle)
                     },
