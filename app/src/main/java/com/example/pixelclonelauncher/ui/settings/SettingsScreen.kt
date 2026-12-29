@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
+import com.example.pixelclonelauncher.data.local.DrawerFolder
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.SearchBarProvider
@@ -100,9 +101,15 @@ import kotlin.math.roundToInt
         onSetDrawerBlurRadiusPx: (Int) -> Unit,
         onSetDrawerOpacity: (Float) -> Unit,
         onSetShowDrawerSearchBar: (Boolean) -> Unit,
+        onSetAutoOpenKeyboardInDrawer: (Boolean) -> Unit = {},
         onSetShowSuggestedApps: (Boolean) -> Unit,
         onSetDrawerGridColumns: (Int) -> Unit,
+        onSetShowDrawerSectionHeaders: (Boolean) -> Unit = {},
         onSetHideDrawerLabels: (Boolean) -> Unit,
+        onSetHiddenAppComponentKeys: (Set<String>) -> Unit = {},
+        onSetShowHiddenAppsInSearch: (Boolean) -> Unit = {},
+        onSaveDrawerFolder: (DrawerFolder) -> Unit = {},
+        onDeleteDrawerFolder: (String) -> Unit = {},
         onSetSearchContactsInDrawer: (Boolean) -> Unit = {},
         onSetShowDock: (Boolean) -> Unit,
         onSetDockIconCount: (Int) -> Unit,
@@ -119,6 +126,7 @@ import kotlin.math.roundToInt
         onSetThemedIconsInAppDrawer: (Boolean) -> Unit = {},
         onSetThemedIconFallbackEnabled: (Boolean) -> Unit = {},
         previewApps: List<AppInfo> = emptyList(),
+        allApps: List<AppInfo> = emptyList(),
         getCachedIcon: (AppInfo) -> AppIconSet? = { null },
         loadIcon: suspend (AppInfo) -> AppIconSet? = { null },
         onSetSwipeDownGesture: (SwipeDownGesture) -> Unit,
@@ -150,6 +158,8 @@ import kotlin.math.roundToInt
     var showSwipeDownDialog by remember { mutableStateOf(false) }
     var showDoubleTapDialog by remember { mutableStateOf(false) }
     var showFolderShapeDialog by remember { mutableStateOf(false) }
+    var showHiddenAppsDialog by remember { mutableStateOf(false) }
+    var showDrawerFoldersDialog by remember { mutableStateOf(false) }
 
     val bottomInsetDp = with(LocalDensity.current) {
         WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp()
@@ -194,9 +204,12 @@ import kotlin.math.roundToInt
         onSetDrawerBlurRadiusPx,
         onSetDrawerOpacity,
         onSetShowDrawerSearchBar,
+        onSetAutoOpenKeyboardInDrawer,
         onSetShowSuggestedApps,
         onSetDrawerGridColumns,
+        onSetShowDrawerSectionHeaders,
         onSetHideDrawerLabels,
+        onSetShowHiddenAppsInSearch,
         onSetSearchContactsInDrawer,
         onSetShowDock,
         onSetDockIconCount,
@@ -232,9 +245,14 @@ import kotlin.math.roundToInt
             onSetDrawerBlurRadiusPx = onSetDrawerBlurRadiusPx,
             onSetDrawerOpacity = onSetDrawerOpacity,
             onSetShowDrawerSearchBar = onSetShowDrawerSearchBar,
+            onSetAutoOpenKeyboardInDrawer = onSetAutoOpenKeyboardInDrawer,
             onSetShowSuggestedApps = onSetShowSuggestedApps,
             onSetDrawerGridColumns = onSetDrawerGridColumns,
+            onSetShowDrawerSectionHeaders = onSetShowDrawerSectionHeaders,
             onSetHideDrawerLabels = onSetHideDrawerLabels,
+            onSetShowHiddenAppsInSearch = onSetShowHiddenAppsInSearch,
+            onOpenHiddenAppsManager = { showHiddenAppsDialog = true },
+            onOpenDrawerFoldersManager = { showDrawerFoldersDialog = true },
             onSetSearchContactsInDrawer = handleToggleSearchContacts,
             onSetShowDock = onSetShowDock,
             onSetDockIconCount = onSetDockIconCount,
@@ -435,6 +453,29 @@ import kotlin.math.roundToInt
             selectedShape = settings.folderShape,
             onSelectShape = onSetFolderShape,
             onDismiss = { showFolderShapeDialog = false }
+        )
+    }
+
+    if (showHiddenAppsDialog) {
+        HiddenAppsDialog(
+            allApps = allApps,
+            initialHiddenKeys = settings.hiddenAppComponentKeys,
+            getCachedIcon = getCachedIcon,
+            loadIcon = loadIcon,
+            onSave = onSetHiddenAppComponentKeys,
+            onDismiss = { showHiddenAppsDialog = false }
+        )
+    }
+
+    if (showDrawerFoldersDialog) {
+        DrawerFoldersManagerDialog(
+            folders = settings.drawerFolders,
+            allApps = allApps,
+            getCachedIcon = getCachedIcon,
+            loadIcon = loadIcon,
+            onSaveFolder = onSaveDrawerFolder,
+            onDeleteFolder = onDeleteDrawerFolder,
+            onDismiss = { showDrawerFoldersDialog = false }
         )
     }
 }
@@ -652,18 +693,6 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.STATUS_BAR_TINT, settings, isSystemBlurSupported, actions)
                     }
                 }
-                item { SettingsSectionHeader("Upcoming Customization") }
-                item {
-                    SettingsCardGroup {
-                        SettingsPlaceholderRow("Accent color source", "Dynamic / Wallpaper / Custom", "M5")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Icon pack", "Load third-party icon packs", "M5")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Icon & folder shapes", "20+ adaptive shapes", "M5")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Typography & font scale", "Coming in next milestone", "M5")
-                    }
-                }
             }
 
             SettingsCategory.HOME_SCREEN -> {
@@ -783,25 +812,27 @@ private fun SettingsCategoryDetail(
                     SettingsCardGroup {
                         RenderSettingEntry(SettingId.SHOW_DRAWER_SEARCH, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
+                        RenderSettingEntry(SettingId.AUTO_OPEN_KEYBOARD, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
                         RenderSettingEntry(SettingId.SHOW_SUGGESTED_APPS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.DRAWER_COLUMNS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        RenderSettingEntry(SettingId.HIDE_DRAWER_LABELS, settings, isSystemBlurSupported, actions)
+                        RenderSettingEntry(SettingId.DRAWER_SECTION_HEADERS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        RenderSettingEntry(SettingId.SEARCH_CONTACTS_IN_DRAWER, settings, isSystemBlurSupported, actions)
+                        RenderSettingEntry(SettingId.HIDE_DRAWER_LABELS, settings, isSystemBlurSupported, actions)
                     }
                 }
-                item { SettingsSectionHeader("Upcoming") }
+                item { SettingsSectionHeader("Organization & Search") }
                 item {
                     SettingsCardGroup {
-                        SettingsPlaceholderRow("Optional A–Z section headers", "Continuous grid is default", "M5")
+                        RenderSettingEntry(SettingId.DRAWER_FOLDERS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        SettingsPlaceholderRow("Hidden apps", "Hide selected apps from drawer", "M5")
+                        RenderSettingEntry(SettingId.HIDDEN_APPS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        SettingsPlaceholderRow("App drawer folders", "Group apps inside drawer", "M5")
+                        RenderSettingEntry(SettingId.SHOW_HIDDEN_APPS_IN_SEARCH, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        SettingsPlaceholderRow("Auto-open keyboard", "Focus search on swipe-up", "M3")
+                        RenderSettingEntry(SettingId.SEARCH_CONTACTS_IN_DRAWER, settings, isSystemBlurSupported, actions)
                     }
                 }
             }
@@ -913,6 +944,14 @@ private fun RenderSettingEntry(
             onCheckedChange = actions.onSetShowDrawerSearchBar
         )
 
+        SettingId.AUTO_OPEN_KEYBOARD -> SettingsSwitchRow(
+            title = "Auto-open keyboard",
+            subtitle = "Focus search bar & show keyboard once drawer opens",
+            checked = settings.autoOpenKeyboardInDrawer,
+            enabled = settings.showDrawerSearchBar,
+            onCheckedChange = actions.onSetAutoOpenKeyboardInDrawer
+        )
+
         SettingId.SHOW_SUGGESTED_APPS -> SettingsSwitchRow(
             title = "Show suggested apps row",
             subtitle = "Display recent & frequent apps directly beneath search",
@@ -928,11 +967,37 @@ private fun RenderSettingEntry(
             onOptionSelected = actions.onSetDrawerGridColumns
         )
 
+        SettingId.DRAWER_SECTION_HEADERS -> SettingsSwitchRow(
+            title = "Optional A–Z section headers",
+            subtitle = "Group apps by initial letter (continuous grid is default)",
+            checked = settings.showDrawerSectionHeaders,
+            onCheckedChange = actions.onSetShowDrawerSectionHeaders
+        )
+
         SettingId.HIDE_DRAWER_LABELS -> SettingsSwitchRow(
             title = "Hide app labels in drawer",
             subtitle = "Show clean icon-only tiles in the App Drawer",
             checked = settings.hideAppLabels,
             onCheckedChange = actions.onSetHideDrawerLabels
+        )
+
+        SettingId.HIDDEN_APPS -> SettingsChoiceRow(
+            title = "Hidden apps",
+            currentValue = formatHiddenAppsCount(settings.hiddenAppComponentKeys.size),
+            onClick = actions.onOpenHiddenAppsManager
+        )
+
+        SettingId.SHOW_HIDDEN_APPS_IN_SEARCH -> SettingsSwitchRow(
+            title = "Show hidden apps in search",
+            subtitle = "Allow hidden apps to appear in fuzzy search results",
+            checked = settings.showHiddenAppsInSearch,
+            onCheckedChange = actions.onSetShowHiddenAppsInSearch
+        )
+
+        SettingId.DRAWER_FOLDERS -> SettingsChoiceRow(
+            title = "App drawer folders",
+            currentValue = formatDrawerFoldersCount(settings.drawerFolders.size),
+            onClick = actions.onOpenDrawerFoldersManager
         )
 
         SettingId.SEARCH_CONTACTS_IN_DRAWER -> SettingsSwitchRow(
@@ -1159,14 +1224,11 @@ private fun RenderSettingEntry(
             isDefaultHome = actions.isDefaultHome,
             onClick = actions.onDefaultHomeClick
         )
-        SettingId.PLACEHOLDER_WIDGETS -> SettingsPlaceholderRow("Widget corner radius & padding", "Coming in next milestone", "M4")
-        SettingId.PLACEHOLDER_GESTURES -> SettingsPlaceholderRow("Home swipe gestures", "Coming in next milestone", "M3")
-        SettingId.PLACEHOLDER_BACKUP -> SettingsChoiceRow(
+        SettingId.BACKUP_RESTORE -> SettingsChoiceRow(
             title = "Export & import JSON backup",
             currentValue = "Save or restore full layout & settings",
             onClick = actions.onOpenBackupRestoreCategory
         )
-        SettingId.PLACEHOLDER_ICON_PACKS -> SettingsPlaceholderRow("Icon packs & themed icons", "Coming in next milestone", "M5")
     }
 }
 
@@ -1175,9 +1237,14 @@ private data class SettingsActions(
     val onSetDrawerBlurRadiusPx: (Int) -> Unit,
     val onSetDrawerOpacity: (Float) -> Unit,
     val onSetShowDrawerSearchBar: (Boolean) -> Unit,
+    val onSetAutoOpenKeyboardInDrawer: (Boolean) -> Unit,
     val onSetShowSuggestedApps: (Boolean) -> Unit,
     val onSetDrawerGridColumns: (Int) -> Unit,
+    val onSetShowDrawerSectionHeaders: (Boolean) -> Unit,
     val onSetHideDrawerLabels: (Boolean) -> Unit,
+    val onSetShowHiddenAppsInSearch: (Boolean) -> Unit,
+    val onOpenHiddenAppsManager: () -> Unit,
+    val onOpenDrawerFoldersManager: () -> Unit,
     val onSetSearchContactsInDrawer: (Boolean) -> Unit,
     val onSetShowDock: (Boolean) -> Unit,
     val onSetDockIconCount: (Int) -> Unit,
@@ -1221,9 +1288,14 @@ private enum class SettingId {
     BLUR_INTENSITY,
     SHEET_OPACITY,
     SHOW_DRAWER_SEARCH,
+    AUTO_OPEN_KEYBOARD,
     SHOW_SUGGESTED_APPS,
     DRAWER_COLUMNS,
+    DRAWER_SECTION_HEADERS,
     HIDE_DRAWER_LABELS,
+    HIDDEN_APPS,
+    SHOW_HIDDEN_APPS_IN_SEARCH,
+    DRAWER_FOLDERS,
     SEARCH_CONTACTS_IN_DRAWER,
     SHOW_DOCK,
     DOCK_ICON_COUNT,
@@ -1255,10 +1327,7 @@ private enum class SettingId {
     HAPTIC_FEEDBACK,
     STATUS_BAR_TINT,
     DEFAULT_HOME_APP,
-    PLACEHOLDER_WIDGETS,
-    PLACEHOLDER_GESTURES,
-    PLACEHOLDER_BACKUP,
-    PLACEHOLDER_ICON_PACKS
+    BACKUP_RESTORE
 }
 
 private data class SearchableSettingEntry(
@@ -1299,6 +1368,13 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "search bar pill drawer google"
     ),
     SearchableSettingEntry(
+        SettingId.AUTO_OPEN_KEYBOARD,
+        SettingsCategory.APP_DRAWER,
+        "Auto-open keyboard",
+        "Focus search bar & show keyboard once drawer opens",
+        "auto open keyboard focus search swipe up ime"
+    ),
+    SearchableSettingEntry(
         SettingId.SHOW_SUGGESTED_APPS,
         SettingsCategory.APP_DRAWER,
         "Show suggested apps row",
@@ -1313,11 +1389,39 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "columns grid size density 4 5"
     ),
     SearchableSettingEntry(
+        SettingId.DRAWER_SECTION_HEADERS,
+        SettingsCategory.APP_DRAWER,
+        "Optional A–Z section headers",
+        "Group apps by initial letter (continuous grid is default)",
+        "section headers alphabet a-z letter group"
+    ),
+    SearchableSettingEntry(
         SettingId.HIDE_DRAWER_LABELS,
         SettingsCategory.APP_DRAWER,
         "Hide app labels in drawer",
         "Icon-only tiles in App Drawer",
         "hide label text name icon only"
+    ),
+    SearchableSettingEntry(
+        SettingId.HIDDEN_APPS,
+        SettingsCategory.APP_DRAWER,
+        "Hidden apps",
+        "Hide selected apps from drawer and suggestions",
+        "hidden hide apps checklist privacy conceal unhide"
+    ),
+    SearchableSettingEntry(
+        SettingId.SHOW_HIDDEN_APPS_IN_SEARCH,
+        SettingsCategory.APP_DRAWER,
+        "Show hidden apps in search",
+        "Allow hidden apps to appear in fuzzy search results",
+        "hidden apps search show privacy"
+    ),
+    SearchableSettingEntry(
+        SettingId.DRAWER_FOLDERS,
+        SettingsCategory.APP_DRAWER,
+        "App drawer folders",
+        "Group apps into folders inside the App Drawer",
+        "drawer folders group create organize apps"
     ),
     SearchableSettingEntry(
         SettingId.SEARCH_CONTACTS_IN_DRAWER,
@@ -1502,13 +1606,6 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "status bar icons tint auto light dark"
     ),
     SearchableSettingEntry(
-        SettingId.PLACEHOLDER_ICON_PACKS,
-        SettingsCategory.GENERAL_THEMING,
-        "Icon packs & themed icons",
-        "Accent color, monochrome icons & shapes",
-        "icon pack theme color shape monochrome"
-    ),
-    SearchableSettingEntry(
         SettingId.FOLDER_SHAPE,
         SettingsCategory.FOLDERS,
         "Folder shape",
@@ -1544,7 +1641,7 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "widget padding margin spacing"
     ),
     SearchableSettingEntry(
-        SettingId.PLACEHOLDER_BACKUP,
+        SettingId.BACKUP_RESTORE,
         SettingsCategory.BACKUP_RESTORE,
         "Export & import JSON backup",
         "Save and restore layout",

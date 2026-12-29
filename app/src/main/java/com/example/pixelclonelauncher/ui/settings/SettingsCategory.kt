@@ -34,7 +34,7 @@ enum class SettingsCategory(
     ),
     APP_DRAWER(
         title = "App drawer",
-        subtitle = "Blur, opacity, search bar, suggestions & grid",
+        subtitle = "Blur, opacity, search, headers, hidden & folders",
         iconRes = R.drawable.ic_apps
     ),
     FOLDERS(

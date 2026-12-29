@@ -4,6 +4,7 @@ import android.graphics.Rect
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -232,6 +234,27 @@ fun DockBar(
         )
     }
 
+    fun launchDockPageTurn(targetPage: Int): Job {
+        dockPageTurnJob?.cancel()
+        val job = dockPagerScope.launch {
+            dragController.activeDockScrollTargetPage = targetPage
+            try {
+                dockPagerState.animateScrollToPage(
+                    page = targetPage,
+                    animationSpec = dockPageSpring
+                )
+                dragController.currentDockPage = targetPage
+                dragController.refreshHoveredTarget()
+            } finally {
+                if (dragController.activeDockScrollTargetPage == targetPage) {
+                    dragController.activeDockScrollTargetPage = null
+                }
+            }
+        }
+        dockPageTurnJob = job
+        return job
+    }
+
     LaunchedEffect(dockPagerState.currentPage) {
         if (dragController.activeDockScrollTargetPage == null) {
             dragController.currentDockPage = dockPagerState.currentPage
@@ -243,9 +266,7 @@ fun DockBar(
     LaunchedEffect(safePageCount) {
         if (dockPageTurnJob?.isActive != true && dockPagerState.currentPage >= safePageCount) {
             val clamped = (safePageCount - 1).coerceAtLeast(0)
-            dockPagerScope.launch {
-                dockPagerState.animateScrollToPage(clamped, animationSpec = dockPageSpring)
-            }
+            launchDockPageTurn(clamped)
         }
     }
 
@@ -257,9 +278,9 @@ fun DockBar(
                 val maxRealPage = (latestPageCount - 1).coerceAtLeast(0)
                 val settleTarget = dockPagerState.currentPage.coerceIn(0, maxRealPage)
                 if (dockPagerState.currentPage != settleTarget ||
-                    abs(dockPagerState.currentPageOffsetFraction) > 0.01f
+                    abs(dockPagerState.currentPageOffsetFraction) > 0.02f
                 ) {
-                    dockPagerState.animateScrollToPage(settleTarget, animationSpec = dockPageSpring)
+                    launchDockPageTurn(settleTarget).join()
                 }
                 dragController.currentDockPage = settleTarget
                 dragController.activeDockScrollTargetPage = null
@@ -278,33 +299,36 @@ fun DockBar(
         }
             .distinctUntilChanged()
             .collect { (scrolling, offset, dragging) ->
-                if (!scrolling && !dragging && abs(offset) > 0.01f && dockPageTurnJob?.isActive != true) {
-                    delay(60L)
+                if (!scrolling && !dragging && abs(offset) > 0.02f && dockPageTurnJob?.isActive != true) {
+                    delay(90L)
                     if (!dockPagerState.isScrollInProgress &&
                         !latestIsAnyDragActive &&
-                        abs(dockPagerState.currentPageOffsetFraction) > 0.01f &&
+                        abs(dockPagerState.currentPageOffsetFraction) > 0.02f &&
                         dockPageTurnJob?.isActive != true
                     ) {
                         val maxRealPage = (latestPageCount - 1).coerceAtLeast(0)
                         val settleTarget = dockPagerState.currentPage.coerceIn(0, maxRealPage)
-                        dockPagerScope.launch {
-                            dockPagerState.animateScrollToPage(settleTarget, animationSpec = dockPageSpring)
-                        }
+                        launchDockPageTurn(settleTarget)
                     }
                 }
             }
     }
 
     // Symmetric left/right edge dwell auto-paging ONLY while dragging an icon inside Dock bounds.
+    // Derived from dragPointerRoot so dragging NEVER recomposes DockBar on every touch sample!
     val edgeThresholdPx = with(density) { 48.dp.toPx() }
-    val pointerRoot = activeDrag?.pointerRoot
-    val dockBounds = dragController.getDockBoundsRoot()
-    val dockEdgeDirection = when {
-        activeDrag == null || pointerRoot == null || dockBounds == null -> 0
-        !dragController.isPointOverDock(pointerRoot) -> 0
-        pointerRoot.x <= dockBounds.left + edgeThresholdPx -> -1
-        pointerRoot.x >= dockBounds.right - edgeThresholdPx -> 1
-        else -> 0
+    val dockEdgeDirection by remember(activeDrag != null, edgeThresholdPx) {
+        derivedStateOf {
+            if (dragController.activeDrag == null) return@derivedStateOf 0
+            val dockBounds = dragController.getDockBoundsRoot() ?: return@derivedStateOf 0
+            val ptr = dragController.dragPointerRoot
+            when {
+                !dragController.isPointOverDock(ptr) -> 0
+                ptr.x <= dockBounds.left + edgeThresholdPx -> -1
+                ptr.x >= dockBounds.right - edgeThresholdPx -> 1
+                else -> 0
+            }
+        }
     }
     val latestDockEdgeDirection by rememberUpdatedState(dockEdgeDirection)
 
@@ -324,20 +348,7 @@ fun DockBar(
             val maxPage = (latestPageCount - 1).coerceAtLeast(0)
             val targetPage = (basePage + latestDockEdgeDirection).coerceIn(0, maxPage)
             if (targetPage != basePage) {
-                dragController.activeDockScrollTargetPage = targetPage
-                val job = dockPagerScope.launch {
-                    try {
-                        dockPagerState.animateScrollToPage(
-                            page = targetPage,
-                            animationSpec = dockPageSpring
-                        )
-                        dragController.currentDockPage = targetPage
-                        dragController.refreshHoveredTarget()
-                    } finally {
-                        dragController.activeDockScrollTargetPage = null
-                    }
-                }
-                dockPageTurnJob = job
+                val job = launchDockPageTurn(targetPage)
                 job.join()
                 delay(400L)
             } else {
@@ -456,12 +467,17 @@ private fun DockPageRow(
         for (index in 0 until slotCount) {
             val item = dockItems.find { it.cellX == index }
             val isHovered = dragController.isDockSlotHovered(index, pageIndex)
-            val isHidden = item != null && dragController.activeDrag?.itemId == item.id
+            val isHidden = item != null && dragController.isItemHiddenForDragOrSettle(item)
             val showMergeRing = isHovered &&
                 item != null &&
                 !isHidden &&
                 dragController.activeDrag?.source == DragSource.DRAWER &&
                 dragController.activeDrag?.item?.type != ItemType.FOLDER
+            val hoverAlpha by animateFloatAsState(
+                targetValue = if (isHovered) 1f else 0f,
+                animationSpec = tween(durationMillis = 100),
+                label = "dockHoverOutlineAlpha"
+            )
 
             Box(
                 modifier = Modifier
@@ -479,11 +495,12 @@ private fun DockPageRow(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (isHovered) {
+                if (hoverAlpha > 0.01f) {
                     if (showMergeRing) {
                         Box(
                             modifier = Modifier
                                 .size(iconSize + 14.dp)
+                                .graphicsLayer { alpha = hoverAlpha }
                                 .clip(CircleShape)
                                 .border(
                                     width = 2.dp,
@@ -498,6 +515,7 @@ private fun DockPageRow(
                         Box(
                             modifier = Modifier
                                 .size(iconSize + 10.dp)
+                                .graphicsLayer { alpha = hoverAlpha }
                                 .clip(RoundedCornerShape(20.dp))
                                 .border(
                                     width = 2.dp,

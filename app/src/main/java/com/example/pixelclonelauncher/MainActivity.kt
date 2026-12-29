@@ -36,6 +36,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -60,6 +62,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -90,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -105,6 +109,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -127,6 +132,7 @@ import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
 import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
+import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.service.LauncherAccessibilityService
@@ -164,6 +170,7 @@ import com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer
 import com.example.pixelclonelauncher.ui.theme.resolveThemedIconPalette
 import com.example.pixelclonelauncher.ui.widgets.WidgetActionPopup
 import com.example.pixelclonelauncher.ui.widgets.WidgetPickerSheet
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.function.Consumer
@@ -510,6 +517,7 @@ private fun LauncherRoot(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isDarkTheme = isSystemInDarkTheme()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -518,7 +526,20 @@ private fun LauncherRoot(
     val drawerProgress = remember { Animatable(0f) }
     val gridState = rememberLazyGridState()
     val searchFocusRequester = remember { FocusRequester() }
+
+    // Floating drag ghost animation state (read exclusively inside graphicsLayer).
+    val ghostLiftOffsetY = remember { Animatable(0f) }
+    val ghostScale = remember { Animatable(1f) }
+    val ghostAlpha = remember { Animatable(1f) }
+    val settleProgress = remember { Animatable(0f) }
+    var settleStartCenter by remember { mutableStateOf(Offset.Zero) }
+    var settleTargetCenter by remember { mutableStateOf<Offset?>(null) }
+    var settleStartScale by remember { mutableFloatStateOf(1.10f) }
+    var ghostPickupJob by remember { mutableStateOf<Job?>(null) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     var focusSearchOnOpen by remember { mutableStateOf(false) }
+    var hasAutoFocusedForCurrentOpen by remember { mutableStateOf(false) }
+    var openDrawerFolderId by remember { mutableStateOf<String?>(null) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var settingsInitialCategory by remember { mutableStateOf<SettingsCategory?>(null) }
@@ -801,6 +822,51 @@ private fun LauncherRoot(
             }
     }
 
+    val latestAutoOpenKeyboard by rememberUpdatedState(uiState.settings.autoOpenKeyboardInDrawer)
+    val latestShowDrawerSearch by rememberUpdatedState(uiState.settings.showDrawerSearchBar)
+    val latestOpenDrawerFolderId by rememberUpdatedState(openDrawerFolderId)
+    val latestShowSettingsForAutoIme by rememberUpdatedState(showSettings)
+    val latestShowHomeMenuForAutoIme by rememberUpdatedState(showHomeMenu)
+
+    LaunchedEffect(Unit) {
+        var prevProgress = 0f
+        snapshotFlow { drawerProgress.value }
+            .distinctUntilChanged()
+            .collect { progress ->
+                if (progress <= 0.05f) {
+                    hasAutoFocusedForCurrentOpen = false
+                } else if (progress < prevProgress && progress < 0.95f) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                } else if (
+                    progress >= 0.95f &&
+                    !hasAutoFocusedForCurrentOpen &&
+                    latestAutoOpenKeyboard &&
+                    latestShowDrawerSearch &&
+                    !latestShowSettingsForAutoIme &&
+                    !latestShowHomeMenuForAutoIme &&
+                    latestOpenDrawerFolderId == null &&
+                    dragController.openFolderId == null
+                ) {
+                    hasAutoFocusedForCurrentOpen = true
+                    runCatching { searchFocusRequester.requestFocus() }
+                    keyboardController?.show()
+                }
+                prevProgress = progress
+            }
+    }
+
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling && drawerProgress.value > 0f) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            }
+    }
+
     val drawerOpenSpring = remember {
         spring<Float>(
             dampingRatio = 0.88f,
@@ -828,8 +894,11 @@ private fun LauncherRoot(
         useRevealSpring: Boolean = false,
         initialVelocity: Float = 0f
     ) {
+        focusManager.clearFocus()
         keyboardController?.hide()
         focusSearchOnOpen = false
+        hasAutoFocusedForCurrentOpen = false
+        openDrawerFolderId = null
         scope.launch {
             if (immediate || animationsDisabled()) {
                 drawerProgress.snapTo(0f)
@@ -866,6 +935,7 @@ private fun LauncherRoot(
             }
             if (focusSearchOnOpen) {
                 focusSearchOnOpen = false
+                hasAutoFocusedForCurrentOpen = true
                 runCatching { searchFocusRequester.requestFocus() }
                 keyboardController?.show()
             }
@@ -913,6 +983,7 @@ private fun LauncherRoot(
             }
 
             is DropTarget.WorkspaceCell -> {
+                dragController.markPendingDropPage(target.page)
                 when (drag.source) {
                     DragSource.DRAWER -> {
                         drag.drawerApp?.let { app ->
@@ -943,6 +1014,7 @@ private fun LauncherRoot(
             }
 
             is DropTarget.MergeIntoItem -> {
+                dragController.markPendingDropPage(target.page)
                 when (drag.source) {
                     DragSource.DRAWER -> {
                         drag.drawerApp?.let { app ->
@@ -981,6 +1053,8 @@ private fun LauncherRoot(
             showWidgetPicker = false
             widgetPickerFilterPkg = null
             widgetPickerFilterLabel = null
+            ghostPickupJob?.cancel()
+            settleJob?.cancel()
             dragController.clearDrag()
             dragController.dismissOverlays()
             if (isDrawerOpenOrOpening) {
@@ -997,6 +1071,7 @@ private fun LauncherRoot(
             dragController.activeWidgetMove != null ||
             dragController.longPressContext != null ||
             dragController.openFolderId != null ||
+            openDrawerFolderId != null ||
             (!showSettings && isDrawerOpenOrOpening)
     ) {
         when {
@@ -1009,10 +1084,22 @@ private fun LauncherRoot(
             dragController.resizingWidgetId != null -> dragController.resizingWidgetId = null
             dragController.widgetActionContext != null -> dragController.widgetActionContext = null
             dragController.longPressContext != null -> dragController.longPressContext = null
+            openDrawerFolderId != null -> openDrawerFolderId = null
             dragController.openFolderId != null -> dragController.openFolderId = null
             showHomeMenu -> showHomeMenu = false
             uiState.searchQuery.isNotEmpty() -> viewModel.clearSearchQuery()
             else -> closeDrawer(clearQuery = true)
+        }
+    }
+
+    val openDrawerFolder = remember(openDrawerFolderId, uiState.settings.drawerFolders) {
+        val id = openDrawerFolderId ?: return@remember null
+        uiState.settings.drawerFolders.find { it.id == id }
+    }
+
+    LaunchedEffect(openDrawerFolderId, openDrawerFolder) {
+        if (openDrawerFolderId != null && openDrawerFolder == null) {
+            openDrawerFolderId = null
         }
     }
 
@@ -1038,12 +1125,138 @@ private fun LauncherRoot(
     val latestHapticsEnabled by rememberUpdatedState(uiState.settings.hapticFeedbackEnabled)
     val latestCommitDrop by rememberUpdatedState(handleCommitDrop)
     val latestStartDrawerDrag by rememberUpdatedState {
+        openDrawerFolderId = null
         closeDrawer(clearQuery = true, immediate = true)
     }
     val latestStartFolderDrag by rememberUpdatedState {
         keyboardController?.hide()
         dragController.openFolderId = null
     }
+    val cancelInFlightGhostJobs: () -> Unit = {
+        ghostPickupJob?.cancel()
+        ghostPickupJob = null
+        settleJob?.cancel()
+        settleJob = null
+        dragController.cancelSettleImmediately()
+    }
+    val startGhostPickup: () -> Unit = {
+        ghostPickupJob?.cancel()
+        val targetLiftPx = -with(density) { 28.dp.toPx() }
+        val instant = animationsDisabled()
+        ghostPickupJob = scope.launch {
+            ghostLiftOffsetY.snapTo(0f)
+            ghostScale.snapTo(1f)
+            ghostAlpha.snapTo(1f)
+            settleProgress.snapTo(0f)
+            if (instant) {
+                ghostLiftOffsetY.snapTo(targetLiftPx)
+                dragController.updateDragLiftOffsetY(targetLiftPx)
+                ghostScale.snapTo(1.10f)
+            } else {
+                val pickupSpring = spring<Float>(
+                    dampingRatio = 0.88f,
+                    stiffness = 900f
+                )
+                launch {
+                    ghostLiftOffsetY.animateTo(
+                        targetValue = targetLiftPx,
+                        animationSpec = pickupSpring
+                    ) {
+                        dragController.updateDragLiftOffsetY(value)
+                    }
+                }
+                launch {
+                    ghostScale.animateTo(
+                        targetValue = 1.10f,
+                        animationSpec = pickupSpring
+                    )
+                }
+            }
+        }
+    }
+    val finishDragWithSettle: (ActiveDrag, DropTarget?) -> Unit = { finalDrag, finalTarget ->
+        ghostPickupJob?.cancel()
+        ghostPickupJob = null
+        settleJob?.cancel()
+
+        val startCenter = dragController.ghostCenterRoot
+        val startScale = ghostScale.value
+        val isRemove = finalTarget is DropTarget.Remove
+
+        val baseIconDp = if (latestSettings.homeGridColumns >= 5) 50f else 56f
+        val iconSizePx = with(density) { (baseIconDp * latestSettings.iconSizeScale).dp.toPx() }
+        val folderSizePx = with(density) { (56f * latestSettings.iconSizeScale).dp.toPx() }
+        val appTopPadPx = with(density) { 4.dp.toPx() }
+        val folderTopPadPx = with(density) { 6.dp.toPx() }
+
+        val targetCenter = if (isRemove) {
+            null
+        } else {
+            dragController.resolveSettleTargetCenter(
+                drag = finalDrag,
+                target = finalTarget,
+                iconSizePx = iconSizePx,
+                folderSizePx = folderSizePx,
+                appTopPaddingPx = appTopPadPx,
+                folderTopPaddingPx = folderTopPadPx
+            )
+        }
+
+        // Commit Room mutation & mark pendingDropPage synchronously BEFORE starting settle
+        // so cross-page drops keep the destination page alive immediately.
+        if (finalTarget != null) {
+            latestCommitDrop(finalDrag, finalTarget)
+        }
+
+        settleStartCenter = startCenter
+        settleTargetCenter = targetCenter
+        settleStartScale = startScale
+        val instant = animationsDisabled()
+        dragController.beginSettling(target = finalTarget, isRemove = isRemove)
+
+        val job = scope.launch {
+            settleProgress.snapTo(0f)
+            try {
+                if (instant) {
+                    if (isRemove || targetCenter == null) {
+                        ghostAlpha.snapTo(0f)
+                    } else {
+                        settleProgress.snapTo(1f)
+                        ghostScale.snapTo(1.0f)
+                    }
+                } else if (isRemove || targetCenter == null) {
+                    // × Remove (or unanchored Drawer cancel): brisk shrink + fade-out (110ms).
+                    val exitSpec = tween<Float>(durationMillis = 110)
+                    launch { ghostScale.animateTo(0.5f, animationSpec = exitSpec) }
+                    launch { ghostAlpha.animateTo(0f, animationSpec = exitSpec) }
+                    settleProgress.animateTo(1f, animationSpec = exitSpec)
+                } else {
+                    // Workspace / Dock / Folder drop or cancel snap-back: non-bouncy spring settle.
+                    val settleSpring = spring<Float>(
+                        dampingRatio = 0.90f,
+                        stiffness = 780f
+                    )
+                    launch {
+                        ghostScale.animateTo(1.0f, animationSpec = settleSpring)
+                    }
+                    settleProgress.animateTo(1f, animationSpec = settleSpring)
+                }
+            } finally {
+                if (settleJob == coroutineContext[Job]) {
+                    dragController.finishSettling()
+                    ghostAlpha.snapTo(1f)
+                    ghostScale.snapTo(1f)
+                    ghostLiftOffsetY.snapTo(0f)
+                    settleProgress.snapTo(0f)
+                    settleJob = null
+                }
+            }
+        }
+        settleJob = job
+    }
+    val latestCancelInFlightGhostJobs by rememberUpdatedState(cancelInFlightGhostJobs)
+    val latestStartGhostPickup by rememberUpdatedState(startGhostPickup)
+    val latestFinishDragWithSettle by rememberUpdatedState(finishDragWithSettle)
 
     val colorScheme = MaterialTheme.colorScheme
     val (themedBgArgb, themedFgArgb) = remember(colorScheme, isDarkTheme, wallpaperPaletteVersion) {
@@ -1091,7 +1304,8 @@ private fun LauncherRoot(
         val handleDragDelta: (Float) -> Unit = { deltaY ->
             val current = drawerProgress.value
             val updated = (current - (deltaY / dragTravelPx)).coerceIn(0f, 1f)
-            if (current >= 0.98f && updated < 0.98f) {
+            if (current >= 0.95f && updated < 0.95f) {
+                focusManager.clearFocus()
                 keyboardController?.hide()
             }
             scope.launch { drawerProgress.snapTo(updated) }
@@ -1257,6 +1471,7 @@ private fun LauncherRoot(
                                 }
                                 event.changes.forEach { it.consume() }
                                 dragController.longPressContext = null
+                                latestCancelInFlightGhostJobs()
                                 if (latestHapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
@@ -1265,7 +1480,31 @@ private fun LauncherRoot(
                                 } else if (hitItem.source == DragSource.FOLDER) {
                                     latestStartFolderDrag()
                                 }
-                                dragController.beginActiveDrag(hitItem, change.position)
+                                val bounds = hitResult.boundsRoot
+                                val isFolder = hitItem.item?.type == ItemType.FOLDER
+                                val baseIconDp = if (hitItem.source == DragSource.WORKSPACE && latestSettings.homeGridColumns >= 5) {
+                                    50f
+                                } else {
+                                    56f
+                                }
+                                val iconSizePx = with(density) { (baseIconDp * latestSettings.iconSizeScale).dp.toPx() }
+                                val topPadPx = with(density) { (if (isFolder) 6f else 4f).dp.toPx() }
+                                val visualCenterX = bounds.center.x
+                                val visualCenterY = when (hitItem.source) {
+                                    DragSource.DOCK -> bounds.center.y
+                                    else -> (bounds.top + topPadPx + iconSizePx / 2f).coerceAtMost(bounds.bottom)
+                                }
+                                val rawGrab = Offset(
+                                    x = (visualCenterX - downPos.x).coerceIn(-iconSizePx * 0.45f, iconSizePx * 0.45f),
+                                    y = (visualCenterY - downPos.y).coerceIn(-iconSizePx * 0.45f, iconSizePx * 0.45f)
+                                )
+                                dragController.beginActiveDrag(
+                                    info = hitItem,
+                                    pointerRoot = change.position,
+                                    grabOffset = if (hitItem.source == DragSource.DRAWER) Offset.Zero else rawGrab,
+                                    sourceBoundsRoot = bounds
+                                )
+                                latestStartGhostPickup()
                                 startedDrag = true
                                 break
                             }
@@ -1273,7 +1512,8 @@ private fun LauncherRoot(
                         if (!startedDrag) return@awaitEachGesture
 
                         // Consume every Move/Up/Cancel event at PointerEventPass.Initial until lift.
-                        // Wrapped in try/finally so an icon can NEVER get stuck on screen.
+                        // Hands off cleanly to the settle animation on normal release; clears on cancel.
+                        var handedOffToSettle = false
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1284,15 +1524,19 @@ private fun LauncherRoot(
                                     dragController.updateDragPointer(change.position)
                                     val finalDrag = dragController.activeDrag
                                     val finalTarget = dragController.hoveredTarget
-                                    if (finalDrag != null && finalTarget != null) {
-                                        latestCommitDrop(finalDrag, finalTarget)
+                                    if (finalDrag != null) {
+                                        handedOffToSettle = true
+                                        latestFinishDragWithSettle(finalDrag, finalTarget)
                                     }
                                     break
                                 }
                                 dragController.updateDragPointer(change.position)
                             }
                         } finally {
-                            dragController.clearDrag()
+                            if (!handedOffToSettle) {
+                                latestCancelInFlightGhostJobs()
+                                dragController.clearDrag()
+                            }
                         }
                     }
                 }
@@ -1496,6 +1740,14 @@ private fun LauncherRoot(
                     showSuggestedApps = uiState.settings.showSuggestedApps,
                     gridColumns = uiState.settings.drawerGridColumns,
                     hideAppLabels = uiState.settings.hideAppLabels,
+                    drawerFolders = uiState.settings.drawerFolders,
+                    folderShape = uiState.settings.folderShape,
+                    showSectionHeaders = uiState.settings.showDrawerSectionHeaders,
+                    onDrawerFolderClick = { folder ->
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        openDrawerFolderId = folder.id
+                    },
                     gridState = gridState,
                     focusRequester = searchFocusRequester,
                     progressProvider = { drawerProgress.value },
@@ -1635,6 +1887,69 @@ private fun LauncherRoot(
                     folderGridSetting = uiState.settings.folderInnerGrid,
                     labelFontScale = uiState.settings.labelFontScale,
                     hapticFeedbackEnabled = uiState.settings.hapticFeedbackEnabled
+                )
+            }
+
+            // 3B. In-tree App Drawer Folder Overlay (reuses FolderPopup smoothly without mutating Room)
+            openDrawerFolder?.let { drawerFolder ->
+                val drawerFolderEntity = remember(drawerFolder.id, drawerFolder.name) {
+                    WorkspaceItemEntity(
+                        id = -1,
+                        type = ItemType.FOLDER,
+                        pageIndex = 0,
+                        cellX = 0,
+                        cellY = 0,
+                        container = ContainerType.WORKSPACE,
+                        folderName = drawerFolder.name,
+                        isCoverMode = false
+                    )
+                }
+                val drawerFolderChildren = remember(
+                    drawerFolder.id,
+                    drawerFolder.appComponentKeys,
+                    uiState.allApps,
+                    uiState.settings.hiddenAppComponentKeys
+                ) {
+                    val hidden = uiState.settings.hiddenAppComponentKeys
+                    val appsByKey = uiState.allApps.associateBy { it.componentKey }
+                    drawerFolder.appComponentKeys
+                        .filter { it !in hidden }
+                        .mapNotNull { appsByKey[it] }
+                        .mapIndexed { idx, app ->
+                            WorkspaceItemEntity(
+                                id = -100 - idx,
+                                type = ItemType.APP,
+                                pageIndex = 0,
+                                cellX = idx,
+                                cellY = 0,
+                                container = ContainerType.WORKSPACE,
+                                packageName = app.packageName,
+                                activityName = app.activityName,
+                                folderId = "-1"
+                            )
+                        }
+                }
+                FolderPopup(
+                    folderItem = drawerFolderEntity,
+                    childItems = drawerFolderChildren,
+                    allApps = uiState.allApps,
+                    dragController = dragController,
+                    getCachedIcon = viewModel::getCachedIcon,
+                    loadIcon = viewModel::loadIcon,
+                    onDismiss = { openDrawerFolderId = null },
+                    onAppClick = { app, bounds ->
+                        if (viewModel.launchApp(app, bounds, rootView)) {
+                            closeDrawer(clearQuery = true)
+                        }
+                    },
+                    onTitlePersist = { _, newTitle ->
+                        viewModel.renameDrawerFolder(drawerFolder.id, newTitle)
+                    },
+                    blurEnabled = uiState.settings.folderBlurEnabled,
+                    folderGridSetting = uiState.settings.folderInnerGrid,
+                    labelFontScale = uiState.settings.labelFontScale,
+                    hapticFeedbackEnabled = uiState.settings.hapticFeedbackEnabled,
+                    isDrawerFolder = true
                 )
             }
 
@@ -2005,9 +2320,15 @@ private fun LauncherRoot(
                     onSetDrawerBlurRadiusPx = viewModel::setDrawerBlurRadiusPx,
                     onSetDrawerOpacity = viewModel::setDrawerSheetOpacity,
                     onSetShowDrawerSearchBar = viewModel::setShowDrawerSearchBar,
+                    onSetAutoOpenKeyboardInDrawer = viewModel::setAutoOpenKeyboardInDrawer,
                     onSetShowSuggestedApps = viewModel::setShowSuggestedApps,
                     onSetDrawerGridColumns = viewModel::setDrawerGridColumns,
+                    onSetShowDrawerSectionHeaders = viewModel::setShowDrawerSectionHeaders,
                     onSetHideDrawerLabels = viewModel::setHideAppLabels,
+                    onSetHiddenAppComponentKeys = viewModel::setHiddenAppComponentKeys,
+                    onSetShowHiddenAppsInSearch = viewModel::setShowHiddenAppsInSearch,
+                    onSaveDrawerFolder = viewModel::upsertDrawerFolder,
+                    onDeleteDrawerFolder = viewModel::deleteDrawerFolder,
                     onSetSearchContactsInDrawer = viewModel::setSearchContactsInDrawer,
                     onSetShowDock = viewModel::setShowDock,
                     onSetDockIconCount = viewModel::setDockIconCount,
@@ -2026,6 +2347,7 @@ private fun LauncherRoot(
                     previewApps = remember(uiState.dockApps, uiState.allApps) {
                         uiState.dockApps.ifEmpty { uiState.allApps }.take(5)
                     },
+                    allApps = uiState.allApps,
                     getCachedIcon = viewModel::getCachedIcon,
                     loadIcon = viewModel::loadIcon,
                     onSetSwipeDownGesture = viewModel::setSwipeDownGesture,
@@ -2170,19 +2492,16 @@ private fun LauncherRoot(
             )
 
             // 8a. Top "Remove" Pill — LAST child inside root Box (never clipped!)
+            //     Uses exact same 120ms fade/scale timing as the Workspace drag border & At a Glance fade.
             val showRemovePill = (dragController.isDragging &&
                 dragController.activeDrag?.source != DragSource.DRAWER) ||
                 dragController.activeWidgetMove != null
             AnimatedVisibility(
                 visible = showRemovePill,
-                enter = slideInVertically(
-                    initialOffsetY = { -it },
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + fadeIn(),
-                exit = slideOutVertically(
-                    targetOffsetY = { -it },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) + fadeOut(),
+                enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
+                    scaleIn(initialScale = 0.88f, animationSpec = tween(durationMillis = 120)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 120)) +
+                    scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 120)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(90f)
@@ -2254,11 +2573,34 @@ private fun LauncherRoot(
                 }
             }
 
-            // 8b. Unclipped Floating Dragged Icon Overlay — VERY LAST child of root Box
-            //     Positioned directly at (pointerRoot.x - halfW, pointerRoot.y - halfH) with zero lag.
+            // 8b. Unclipped Floating Dragged Icon Overlay — VERY LAST child of root Box.
+            //     During active drag: tracks live `ghostCenterRoot` 1:1 with ZERO lag inside graphicsLayer.
+            //     During settle: glides cleanly to exact destination cell center (or shrinks into × Remove).
             val activeDragOverlay = dragController.activeDrag
             if (activeDragOverlay != null) {
-                val iconSizeDp = (56 * uiState.settings.iconSizeScale).dp
+                val baseIconDp = if (activeDragOverlay.source == DragSource.WORKSPACE &&
+                    uiState.settings.homeGridColumns >= 5
+                ) {
+                    50f
+                } else {
+                    56f
+                }
+                val iconSizeDp = (baseIconDp * uiState.settings.iconSizeScale).dp
+                val maxShadowPx = with(density) { 12.dp.toPx() }
+                val ghostShadowShape = when (activeDragOverlay.item?.type) {
+                    ItemType.FOLDER -> when (uiState.settings.folderShape) {
+                        "Squircle" -> RoundedCornerShape(16.dp)
+                        "Rounded Square" -> RoundedCornerShape(10.dp)
+                        "Teardrop" -> RoundedCornerShape(
+                            topStart = 24.dp,
+                            topEnd = 24.dp,
+                            bottomStart = 24.dp,
+                            bottomEnd = 6.dp
+                        )
+                        else -> CircleShape
+                    }
+                    else -> CircleShape
+                }
 
                 Box(
                     modifier = Modifier
@@ -2269,8 +2611,34 @@ private fun LauncherRoot(
                         modifier = Modifier.graphicsLayer {
                             val halfW = size.width / 2f
                             val halfH = size.height / 2f
-                            translationX = activeDragOverlay.pointerRoot.x - halfW
-                            translationY = activeDragOverlay.pointerRoot.y - halfH
+                            val settling = dragController.isSettling
+                            val targetCenter = settleTargetCenter
+                            val p = settleProgress.value
+                            val centerX: Float
+                            val centerY: Float
+                            if (settling && targetCenter != null) {
+                                centerX = lerp(settleStartCenter.x, targetCenter.x, p)
+                                centerY = lerp(settleStartCenter.y, targetCenter.y, p)
+                            } else if (settling) {
+                                centerX = settleStartCenter.x
+                                centerY = settleStartCenter.y
+                            } else {
+                                val ghostCenter = dragController.ghostCenterRoot
+                                centerX = ghostCenter.x
+                                centerY = ghostCenter.y
+                            }
+                            val currentScale = ghostScale.value
+                            val liftFraction = ((currentScale - 1f) / 0.10f).coerceIn(0f, 1f)
+                            translationX = centerX - halfW
+                            translationY = centerY - halfH
+                            scaleX = currentScale
+                            scaleY = currentScale
+                            alpha = ghostAlpha.value
+                            shadowElevation = maxShadowPx * liftFraction
+                            shape = ghostShadowShape
+                            clip = false
+                            ambientShadowColor = ComposeColor.Black.copy(alpha = 0.32f)
+                            spotShadowColor = ComposeColor.Black.copy(alpha = 0.42f)
                         }
                     ) {
                         val displayApp = activeDragOverlay.displayApp

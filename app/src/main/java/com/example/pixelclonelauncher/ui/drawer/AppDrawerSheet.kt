@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.local.DrawerFolder
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.search.CalendarSearchResult
 import com.example.pixelclonelauncher.data.search.ContactSearchResult
@@ -97,7 +98,11 @@ fun AppDrawerSheet(
     onDeepLinkClick: (DeepLinkTarget) -> Unit = {},
     onTopMatchBoundsChanged: (Rect?) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
-    hapticFeedbackEnabled: Boolean = true
+    hapticFeedbackEnabled: Boolean = true,
+    drawerFolders: List<DrawerFolder> = emptyList(),
+    folderShape: String = "Circle",
+    showSectionHeaders: Boolean = false,
+    onDrawerFolderClick: (DrawerFolder) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val navBarHeightDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -304,6 +309,10 @@ fun AppDrawerSheet(
                     onTopMatchBoundsChanged = onTopMatchBoundsChanged,
                     isDarkTheme = isDarkTheme,
                     hapticFeedbackEnabled = hapticFeedbackEnabled,
+                    drawerFolders = drawerFolders,
+                    folderShape = folderShape,
+                    showSectionHeaders = showSectionHeaders,
+                    onDrawerFolderClick = onDrawerFolderClick,
                     modifier = Modifier.weight(1f)
                 )
             }

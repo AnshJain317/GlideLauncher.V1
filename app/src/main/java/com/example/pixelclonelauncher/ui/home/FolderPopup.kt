@@ -77,6 +77,7 @@ fun FolderPopup(
     folderGridSetting: String = "3x3",
     labelFontScale: Float = 1.0f,
     hapticFeedbackEnabled: Boolean = true,
+    isDrawerFolder: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -242,20 +243,35 @@ fun FolderPopup(
                                 val index = r * columns + c
                                 if (index < dedupedEntries.size) {
                                     val (item, app) = dedupedEntries[index]
-                                    val isLongPressed = longPressCtx?.item?.id == item.id
+                                    val isLongPressed = if (isDrawerFolder) {
+                                        longPressCtx?.source == DragSource.DRAWER &&
+                                            longPressCtx.item == null &&
+                                            longPressCtx.app?.componentKey == app.componentKey
+                                    } else {
+                                        longPressCtx?.item?.id == item.id
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .width(72.dp)
                                             .registerDragItem(
                                                 dragController = dragController,
-                                                key = "folder_${item.id}",
+                                                key = if (isDrawerFolder) "drawer_folder_item_${folderItem.id}_${app.componentKey}" else "folder_${item.id}",
                                                 infoProvider = {
-                                                    DraggableItemInfo(
-                                                        source = DragSource.FOLDER,
-                                                        item = item,
-                                                        displayApp = app,
-                                                        label = item.customLabel?.takeIf { it.isNotBlank() } ?: app.label
-                                                    )
+                                                    if (isDrawerFolder) {
+                                                        DraggableItemInfo(
+                                                            source = DragSource.DRAWER,
+                                                            drawerApp = app,
+                                                            displayApp = app,
+                                                            label = app.label
+                                                        )
+                                                    } else {
+                                                        DraggableItemInfo(
+                                                            source = DragSource.FOLDER,
+                                                            item = item,
+                                                            displayApp = app,
+                                                            label = item.customLabel?.takeIf { it.isNotBlank() } ?: app.label
+                                                        )
+                                                    }
                                                 }
                                             ),
                                         contentAlignment = Alignment.Center
@@ -279,7 +295,8 @@ fun FolderPopup(
                                             showLabel = true,
                                             overWallpaper = false,
                                             isExternalLongPressed = isLongPressed,
-                                            hapticFeedbackEnabled = hapticFeedbackEnabled
+                                            hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                            isAppDrawer = isDrawerFolder
                                         )
                                     }
                                 } else {

@@ -8,7 +8,9 @@ import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -285,12 +288,40 @@ fun AtAGlanceSlot(
         }
     }
 
+    val dragFadeAlpha by animateFloatAsState(
+        targetValue = if (isDragActive) 0f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "atAGlanceDragFade"
+    )
+    LaunchedEffect(isDragActive) {
+        if (isDragActive) {
+            onInteractionActiveChange(false)
+        }
+    }
+
     Box(
         contentAlignment = Alignment.TopStart,
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 2.dp, end = 2.dp, top = 4.dp)
             .clipToBounds()
+            .graphicsLayer {
+                alpha = dragFadeAlpha
+            }
+            .then(
+                if (isDragActive) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         if (cards.size <= 1) {
             // Hide pagination dots when only the primary card is present.

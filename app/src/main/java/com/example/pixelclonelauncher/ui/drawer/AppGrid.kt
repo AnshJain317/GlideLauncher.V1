@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +55,10 @@ import androidx.compose.ui.unit.sp
 import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
+import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.DrawerFolder
+import com.example.pixelclonelauncher.data.local.ItemType
+import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.data.search.CalendarSearchResult
 import com.example.pixelclonelauncher.data.search.ContactSearchResult
 import com.example.pixelclonelauncher.data.search.DeepLinkTarget
@@ -63,6 +68,7 @@ import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.ui.components.AppIconTile
 import com.example.pixelclonelauncher.ui.home.DragSource
 import com.example.pixelclonelauncher.ui.home.DraggableItemInfo
+import com.example.pixelclonelauncher.ui.home.FolderIcon
 import com.example.pixelclonelauncher.ui.home.LauncherDragController
 import com.example.pixelclonelauncher.ui.home.registerDragItem
 import kotlin.math.roundToInt
@@ -100,7 +106,11 @@ fun AppGrid(
     onDeepLinkClick: (DeepLinkTarget) -> Unit = {},
     onTopMatchBoundsChanged: (Rect?) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
-    hapticFeedbackEnabled: Boolean = true
+    hapticFeedbackEnabled: Boolean = true,
+    drawerFolders: List<DrawerFolder> = emptyList(),
+    folderShape: String = "Circle",
+    showSectionHeaders: Boolean = false,
+    onDrawerFolderClick: (DrawerFolder) -> Unit = {}
 ) {
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
@@ -125,6 +135,62 @@ fun AppGrid(
         universalResults.hasAnyUniversalResult
     val displayedApps = remember(apps, shouldCollapseSearchApps, maxCollapsedApps) {
         if (shouldCollapseSearchApps) apps.take(maxCollapsedApps) else apps
+    }
+
+    val resolvedDrawerFolders = remember(isSearching, drawerFolders, apps) {
+        if (isSearching || drawerFolders.isEmpty()) {
+            emptyList()
+        } else {
+            val appsByKey = apps.associateBy { it.componentKey }
+            drawerFolders.mapNotNull { folder ->
+                val children = folder.appComponentKeys.mapNotNull { appsByKey[it] }
+                if (children.isEmpty()) null else folder to children
+            }
+        }
+    }
+
+    val folderedAppKeys = remember(resolvedDrawerFolders) {
+        if (resolvedDrawerFolders.isEmpty()) {
+            emptySet()
+        } else {
+            resolvedDrawerFolders
+                .flatMap { (_, children) -> children.map { it.componentKey } }
+                .toSet()
+        }
+    }
+
+    val looseBrowseApps = remember(isSearching, apps, folderedAppKeys) {
+        if (isSearching || folderedAppKeys.isEmpty()) {
+            apps
+        } else {
+            apps.filter { it.componentKey !in folderedAppKeys }
+        }
+    }
+
+    val groupedBrowseSections = remember(isSearching, showSectionHeaders, looseBrowseApps) {
+        if (isSearching || !showSectionHeaders) {
+            emptyList()
+        } else {
+            val groups = LinkedHashMap<String, MutableList<AppInfo>>()
+            for (app in looseBrowseApps) {
+                groups.getOrPut(app.sectionLetter) { mutableListOf() }.add(app)
+            }
+            groups.entries
+                .sortedWith { a, b ->
+                    when {
+                        a.key == "#" && b.key != "#" -> 1
+                        b.key == "#" && a.key != "#" -> -1
+                        else -> a.key.compareTo(b.key)
+                    }
+                }
+                .map { it.key to it.value }
+        }
+    }
+
+    val sectionHeaderColor = if (lowOpacityContrast) {
+        Color.White.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.primary
     }
 
     LaunchedEffect(isSearching, apps.firstOrNull()?.componentKey) {
@@ -292,8 +358,116 @@ fun AppGrid(
                         }
                     }
 
+                    if (!isSearching && resolvedDrawerFolders.isNotEmpty()) {
+                        items(
+                            items = resolvedDrawerFolders,
+                            key = { (folder, _) -> "drawer_folder_${folder.id}" }
+                        ) { (folder, childApps) ->
+                            val folderEntity = remember(folder.id, folder.name) {
+                                WorkspaceItemEntity(
+                                    id = -1,
+                                    type = ItemType.FOLDER,
+                                    pageIndex = 0,
+                                    cellX = 0,
+                                    cellY = 0,
+                                    container = ContainerType.WORKSPACE,
+                                    folderName = folder.name,
+                                    isCoverMode = false
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                FolderIcon(
+                                    folderItem = folderEntity,
+                                    childApps = childApps,
+                                    folderShape = folderShape,
+                                    getCachedIcon = getCachedIcon,
+                                    loadIcon = loadIcon,
+                                    onClick = {
+                                        if (dragController.activeDrag == null) {
+                                            onDrawerFolderClick(folder)
+                                        }
+                                    },
+                                    showLabel = !hideAppLabels,
+                                    overWallpaper = lowOpacityContrast,
+                                    iconSizeScale = iconSize.value / 56f,
+                                    hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                    labelColorOverride = labelColor,
+                                    useLabelShadow = lowOpacityContrast,
+                                    isAppDrawer = true
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isSearching && showSectionHeaders) {
+                        groupedBrowseSections.forEach { (letter, sectionApps) ->
+                            item(
+                                key = "section_header_$letter",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Text(
+                                    text = letter,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        shadow = contrastShadow
+                                    ),
+                                    color = sectionHeaderColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, top = 8.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(
+                                items = sectionApps,
+                                key = { app -> app.componentKey }
+                            ) { app ->
+                                val itemKey = "drawer_${app.componentKey}"
+                                val isLongPressed = longPressCtx?.source == DragSource.DRAWER &&
+                                    longPressCtx.item == null &&
+                                    longPressCtx.app?.componentKey == app.componentKey
+                                Box(
+                                    modifier = Modifier.registerDragItem(
+                                        dragController = dragController,
+                                        key = itemKey,
+                                        infoProvider = {
+                                            DraggableItemInfo(
+                                                source = DragSource.DRAWER,
+                                                drawerApp = app,
+                                                displayApp = app,
+                                                label = app.label
+                                            )
+                                        }
+                                    ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppIconTile(
+                                        app = app,
+                                        getCachedIcon = getCachedIcon,
+                                        loadIcon = loadIcon,
+                                        onClick = { clicked, bounds ->
+                                            if (dragController.activeDrag == null) {
+                                                onAppClick(clicked, bounds)
+                                            }
+                                        },
+                                        iconSize = iconSize,
+                                        showLabel = !hideAppLabels,
+                                        overWallpaper = lowOpacityContrast,
+                                        labelColorOverride = labelColor,
+                                        useLabelShadow = lowOpacityContrast,
+                                        isExternalLongPressed = isLongPressed,
+                                        hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                        isAppDrawer = true
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                     itemsIndexed(
-                        items = displayedApps,
+                        items = if (isSearching) displayedApps else looseBrowseApps,
                         key = { _, app ->
                             if (isSearching) "search_${app.componentKey}" else app.componentKey
                         }
@@ -390,6 +564,7 @@ fun AppGrid(
                                 }
                             }
                         }
+                    }
                     }
 
                     if (shouldCollapseSearchApps) {

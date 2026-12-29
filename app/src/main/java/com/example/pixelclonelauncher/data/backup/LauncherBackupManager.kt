@@ -452,9 +452,16 @@ class LauncherBackupManager(
         put("drawerBlurRadiusPx", s.drawerBlurRadiusPx)
         put("drawerSheetOpacity", s.drawerSheetOpacity.toDouble())
         put("showDrawerSearchBar", s.showDrawerSearchBar)
+        put("autoOpenKeyboardInDrawer", s.autoOpenKeyboardInDrawer)
         put("showSuggestedApps", s.showSuggestedApps)
         put("drawerGridColumns", s.drawerGridColumns)
+        put("showDrawerSectionHeaders", s.showDrawerSectionHeaders)
         put("hideAppLabels", s.hideAppLabels)
+        put("hiddenAppComponentKeys", JSONArray().apply {
+            s.hiddenAppComponentKeys.sorted().forEach { put(it) }
+        })
+        put("showHiddenAppsInSearch", s.showHiddenAppsInSearch)
+        put("drawerFolders", LauncherPreferencesDataStore.encodeDrawerFoldersToJsonArray(s.drawerFolders))
         put("searchContactsInDrawer", s.searchContactsInDrawer)
         // Dock
         put("showDock", s.showDock)
@@ -541,9 +548,20 @@ class LauncherBackupManager(
             drawerSheetOpacity = obj.optDouble("drawerSheetOpacity", d.drawerSheetOpacity.toDouble())
                 .toFloat().coerceIn(LauncherPreferencesDataStore.MIN_OPACITY, LauncherPreferencesDataStore.MAX_OPACITY),
             showDrawerSearchBar = obj.optBoolean("showDrawerSearchBar", d.showDrawerSearchBar),
+            autoOpenKeyboardInDrawer = obj.optBoolean("autoOpenKeyboardInDrawer", d.autoOpenKeyboardInDrawer),
             showSuggestedApps = obj.optBoolean("showSuggestedApps", d.showSuggestedApps),
             drawerGridColumns = obj.optInt("drawerGridColumns", d.drawerGridColumns).coerceIn(4, 5),
+            showDrawerSectionHeaders = obj.optBoolean("showDrawerSectionHeaders", d.showDrawerSectionHeaders),
             hideAppLabels = obj.optBoolean("hideAppLabels", d.hideAppLabels),
+            hiddenAppComponentKeys = decodeStringSet(obj.optJSONArray("hiddenAppComponentKeys")),
+            showHiddenAppsInSearch = obj.optBoolean("showHiddenAppsInSearch", d.showHiddenAppsInSearch),
+            drawerFolders = when {
+                obj.optJSONArray("drawerFolders") != null ->
+                    LauncherPreferencesDataStore.decodeDrawerFoldersFromJsonArray(obj.optJSONArray("drawerFolders"))
+                obj.has("drawerFolders") ->
+                    LauncherPreferencesDataStore.decodeDrawerFolders(obj.optString("drawerFolders", ""))
+                else -> emptyList()
+            },
             searchContactsInDrawer = obj.optBoolean("searchContactsInDrawer", d.searchContactsInDrawer),
             showDock = obj.optBoolean("showDock", d.showDock),
             dockIconCount = obj.optInt("dockIconCount", d.dockIconCount).coerceIn(4, 6),
@@ -612,6 +630,18 @@ class LauncherBackupManager(
             hydrationEndHour = obj.optInt("hydrationEndHour", d.hydrationEndHour).coerceIn(0, 23),
             hydrationAlwaysShowCard = obj.optBoolean("hydrationAlwaysShowCard", d.hydrationAlwaysShowCard)
         )
+    }
+
+    private fun decodeStringSet(array: JSONArray?): Set<String> {
+        if (array == null || array.length() == 0) return emptySet()
+        val result = LinkedHashSet<String>(array.length())
+        for (i in 0 until array.length()) {
+            val value = array.optString(i, "").trim()
+            if (value.isNotEmpty()) {
+                result.add(value)
+            }
+        }
+        return result
     }
 
     private fun loadInstalledPackages(): Set<String> {

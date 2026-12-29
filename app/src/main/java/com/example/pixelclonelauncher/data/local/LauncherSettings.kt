@@ -74,6 +74,16 @@ enum class DoubleTapGesture(val storageValue: String, val displayName: String) {
 }
 
 /**
+ * User-defined folder inside the App Drawer.
+ */
+@Immutable
+data class DrawerFolder(
+    val id: String,
+    val name: String,
+    val appComponentKeys: List<String> = emptyList()
+)
+
+/**
  * User-configurable launcher preferences backed by Jetpack Preferences DataStore.
  */
 @Immutable
@@ -83,9 +93,14 @@ data class LauncherSettings(
     val drawerBlurRadiusPx: Int = LauncherPreferencesDataStore.DEFAULT_BLUR_RADIUS_PX,
     val drawerSheetOpacity: Float = LauncherPreferencesDataStore.DEFAULT_DRAWER_OPACITY,
     val showDrawerSearchBar: Boolean = true,
+    val autoOpenKeyboardInDrawer: Boolean = false,
     val showSuggestedApps: Boolean = true,
     val drawerGridColumns: Int = 4,
+    val showDrawerSectionHeaders: Boolean = false,
     val hideAppLabels: Boolean = false,
+    val hiddenAppComponentKeys: Set<String> = emptySet(),
+    val showHiddenAppsInSearch: Boolean = false,
+    val drawerFolders: List<DrawerFolder> = emptyList(),
     val searchContactsInDrawer: Boolean = false,
     // Dock
     val showDock: Boolean = true,
