@@ -1001,7 +1001,97 @@ class LauncherViewModel(
     }
 
     fun setHomeGridColumns(columns: Int) {
-        viewModelScope.launch { preferencesDataStore.setHomeGridColumns(columns) }
+        val safeColumns = columns.coerceIn(4, 5)
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val currentSettings = preferencesDataStore.settings.first()
+                val previousColumns = currentSettings.homeGridColumns
+                val maxRows = currentSettings.homeGridRows.coerceAtLeast(1)
+
+                if (safeColumns < previousColumns) {
+                    val allItems = workspaceItemDao.getAllItemsOnce()
+                    val workspaceItems = allItems
+                        .filter { it.container == ContainerType.WORKSPACE && it.folderId == null }
+                        .sortedWith(
+                            compareBy<WorkspaceItemEntity> { it.pageIndex }
+                                .thenBy { it.cellY }
+                                .thenBy { it.cellX }
+                                .thenBy { it.id }
+                        )
+
+                    val placed = mutableListOf<WorkspaceItemEntity>()
+                    val toRelocate = mutableListOf<WorkspaceItemEntity>()
+                    val modifiedIds = HashSet<Int>()
+
+                    for (item in workspaceItems) {
+                        val rawSpanX = item.spanX.coerceAtLeast(1)
+                        val clampedSpanX = if (item.type == ItemType.WIDGET) {
+                            rawSpanX.coerceAtMost(safeColumns)
+                        } else {
+                            rawSpanX
+                        }
+                        val adjusted = if (clampedSpanX != item.spanX) {
+                            modifiedIds.add(item.id)
+                            item.copy(spanX = clampedSpanX)
+                        } else {
+                            item
+                        }
+                        val safeSpanX = adjusted.spanX.coerceAtLeast(1)
+                        val safeSpanY = adjusted.spanY.coerceAtLeast(1)
+                        val outOfBounds = adjusted.cellX < 0 ||
+                            adjusted.cellX >= safeColumns ||
+                            adjusted.cellX + safeSpanX > safeColumns ||
+                            adjusted.cellY < 0 ||
+                            adjusted.cellY + safeSpanY > maxRows
+                        val collides = !outOfBounds && !WorkspaceGridOccupancy.canPlaceSpan(
+                            items = placed,
+                            page = adjusted.pageIndex,
+                            col = adjusted.cellX,
+                            row = adjusted.cellY,
+                            spanX = safeSpanX,
+                            spanY = safeSpanY,
+                            maxCols = safeColumns,
+                            maxRows = maxRows
+                        )
+                        if (!outOfBounds && !collides) {
+                            placed.add(adjusted)
+                        } else {
+                            toRelocate.add(adjusted)
+                        }
+                    }
+
+                    val updates = mutableListOf<WorkspaceItemEntity>()
+                    for (item in placed) {
+                        if (item.id in modifiedIds) {
+                            updates.add(item)
+                        }
+                    }
+                    for (item in toRelocate) {
+                        val placement = WorkspaceGridOccupancy.findFirstAvailableSpace(
+                            items = placed,
+                            preferredPage = item.pageIndex.coerceAtLeast(0),
+                            spanX = item.spanX.coerceAtLeast(1),
+                            spanY = item.spanY.coerceAtLeast(1),
+                            maxCols = safeColumns,
+                            maxRows = maxRows
+                        )
+                        val relocated = item.copy(
+                            pageIndex = placement.page,
+                            cellX = placement.cellX,
+                            cellY = placement.cellY
+                        )
+                        placed.add(relocated)
+                        updates.add(relocated)
+                    }
+
+                    if (updates.isNotEmpty()) {
+                        workspaceItemDao.updateItems(updates)
+                    }
+                }
+
+                preferencesDataStore.setHomeGridColumns(safeColumns)
+            }
+        }
     }
 
     fun setIconSizeScale(scale: Float) {

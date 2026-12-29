@@ -1,6 +1,7 @@
 package com.example.pixelclonelauncher.ui.home
 
 import android.graphics.Rect
+import android.os.UserHandle
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +75,7 @@ fun FolderPopup(
     onDismiss: () -> Unit,
     onAppClick: (AppInfo, Rect?) -> Unit,
     onTitlePersist: (folderId: Int, newTitle: String) -> Unit,
+    onPinnedShortcutClick: ((pkg: String, shortcutId: String, userHandle: UserHandle, bounds: Rect?) -> Unit)? = null,
     blurEnabled: Boolean = true,
     folderGridSetting: String = "3x3",
     labelFontScale: Float = 1.0f,
@@ -80,6 +83,7 @@ fun FolderPopup(
     isDrawerFolder: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val latestTitlePersist by rememberUpdatedState(onTitlePersist)
@@ -262,7 +266,8 @@ fun FolderPopup(
                                                             source = DragSource.DRAWER,
                                                             drawerApp = app,
                                                             displayApp = app,
-                                                            label = app.label
+                                                            label = app.label,
+                                                            isDrawerFolderItem = true
                                                         )
                                                     } else {
                                                         DraggableItemInfo(
@@ -285,7 +290,27 @@ fun FolderPopup(
                                                     focusManager.clearFocus()
                                                     keyboardController?.hide()
                                                     persistTitleNow()
-                                                    onAppClick(clickedApp, rect)
+                                                    val shortcutId = item.shortcutId
+                                                    if (!shortcutId.isNullOrBlank() && !item.packageName.isNullOrBlank()) {
+                                                        if (onPinnedShortcutClick != null) {
+                                                            onPinnedShortcutClick(
+                                                                item.packageName,
+                                                                shortcutId,
+                                                                clickedApp.userHandle,
+                                                                rect
+                                                            )
+                                                        } else {
+                                                            PinnedShortcutHelper.launchPinnedShortcut(
+                                                                context = context,
+                                                                pkg = item.packageName,
+                                                                shortcutId = shortcutId,
+                                                                userHandle = clickedApp.userHandle,
+                                                                sourceBounds = rect
+                                                            )
+                                                        }
+                                                    } else {
+                                                        onAppClick(clickedApp, rect)
+                                                    }
                                                     onDismiss()
                                                 }
                                             },
