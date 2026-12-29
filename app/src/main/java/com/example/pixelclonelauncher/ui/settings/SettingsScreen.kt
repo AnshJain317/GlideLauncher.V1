@@ -133,6 +133,8 @@ import kotlin.math.roundToInt
         onSetStatusBarIconTint: (String) -> Unit,
         glanceActions: AtAGlanceSettingsActions,
         backupActions: BackupRestoreActions = BackupRestoreActions(),
+        isDefaultHome: Boolean = false,
+        onDefaultHomeClick: () -> Unit = {},
         modifier: Modifier = Modifier
     ) {
     var selectedCategory by remember(initialCategory) { mutableStateOf<SettingsCategory?>(initialCategory) }
@@ -190,7 +192,9 @@ import kotlin.math.roundToInt
         onSetWidgetPaddingDp,
         onOpenWidgetPicker,
         onSetHapticFeedbackEnabled,
-        onSetStatusBarIconTint
+        onSetStatusBarIconTint,
+        isDefaultHome,
+        onDefaultHomeClick
     ) {
         SettingsActions(
             onSetEnableBlur = onSetEnableBlur,
@@ -232,7 +236,9 @@ import kotlin.math.roundToInt
             onSetWidgetCornerRadiusDp = onSetWidgetCornerRadiusDp,
             onSetWidgetPaddingDp = onSetWidgetPaddingDp,
             onSetHapticFeedbackEnabled = onSetHapticFeedbackEnabled,
-            onSetStatusBarIconTint = onSetStatusBarIconTint
+            onSetStatusBarIconTint = onSetStatusBarIconTint,
+            isDefaultHome = isDefaultHome,
+            onDefaultHomeClick = onDefaultHomeClick
         )
     }
 
@@ -580,6 +586,12 @@ private fun SettingsCategoryDetail(
     ) {
         when (category) {
             SettingsCategory.GENERAL_THEMING -> {
+                item { SettingsSectionHeader("Default Launcher") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.DEFAULT_HOME_APP, settings, isSystemBlurSupported, actions)
+                    }
+                }
                 item { SettingsSectionHeader("Themed Icons") }
                 item {
                     ThemedIconPreviewCard(
@@ -1102,6 +1114,10 @@ private fun RenderSettingEntry(
             valueLabel = "${settings.widgetPaddingDp} dp",
             onReset = { actions.onSetWidgetPaddingDp(4) }
         )
+        SettingId.DEFAULT_HOME_APP -> DefaultHomeAppRow(
+            isDefaultHome = actions.isDefaultHome,
+            onClick = actions.onDefaultHomeClick
+        )
         SettingId.PLACEHOLDER_WIDGETS -> SettingsPlaceholderRow("Widget corner radius & padding", "Coming in next milestone", "M4")
         SettingId.PLACEHOLDER_GESTURES -> SettingsPlaceholderRow("Home swipe gestures", "Coming in next milestone", "M3")
         SettingId.PLACEHOLDER_BACKUP -> SettingsChoiceRow(
@@ -1153,7 +1169,9 @@ private data class SettingsActions(
     val onSetWidgetCornerRadiusDp: (Int) -> Unit,
     val onSetWidgetPaddingDp: (Int) -> Unit,
     val onSetHapticFeedbackEnabled: (Boolean) -> Unit,
-    val onSetStatusBarIconTint: (String) -> Unit
+    val onSetStatusBarIconTint: (String) -> Unit,
+    val isDefaultHome: Boolean,
+    val onDefaultHomeClick: () -> Unit
 )
 
 private enum class SettingId {
@@ -1193,6 +1211,7 @@ private enum class SettingId {
     WIDGET_PADDING,
     HAPTIC_FEEDBACK,
     STATUS_BAR_TINT,
+    DEFAULT_HOME_APP,
     PLACEHOLDER_WIDGETS,
     PLACEHOLDER_GESTURES,
     PLACEHOLDER_BACKUP,
@@ -1419,6 +1438,13 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "haptic vibration feedback touch"
     ),
     SearchableSettingEntry(
+        SettingId.DEFAULT_HOME_APP,
+        SettingsCategory.GENERAL_THEMING,
+        "Default home app",
+        "Set PixelClone as your default Home launcher",
+        "default home launcher role switch pixel app"
+    ),
+    SearchableSettingEntry(
         SettingId.STATUS_BAR_TINT,
         SettingsCategory.GENERAL_THEMING,
         "Status bar icons",
@@ -1540,6 +1566,77 @@ private fun NotificationBadgeStyleRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DefaultHomeAppRow(
+    isDefaultHome: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_home),
+            contentDescription = null,
+            tint = if (isDefaultHome) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Default home app",
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (isDefaultHome) {
+                    "Current default launcher"
+                } else {
+                    "Not set as default — tap to choose"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isDefaultHome) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        if (isDefaultHome) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = "Default launcher active",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
