@@ -9,12 +9,24 @@ import com.example.pixelclonelauncher.AppContainer
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.apps.AppRepository
+import com.example.pixelclonelauncher.data.glance.AlarmMonitor
+import com.example.pixelclonelauncher.data.glance.BatteryMonitor
+import com.example.pixelclonelauncher.data.glance.CalendarMonitor
+import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
+import com.example.pixelclonelauncher.data.glance.HydrationManager
+import com.example.pixelclonelauncher.data.glance.TorchMonitor
+import com.example.pixelclonelauncher.data.glance.WeatherGlanceState
+import com.example.pixelclonelauncher.data.glance.WeatherRepository
 import com.example.pixelclonelauncher.data.local.AppLaunchStat
+import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
+import com.example.pixelclonelauncher.data.local.SwipeDownGesture
 import com.example.pixelclonelauncher.data.local.WorkspaceItemDao
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +69,13 @@ data class LauncherUiState(
 class LauncherViewModel(
     private val appRepository: AppRepository,
     private val preferencesDataStore: LauncherPreferencesDataStore,
-    private val workspaceItemDao: WorkspaceItemDao
+    private val workspaceItemDao: WorkspaceItemDao,
+    val weatherRepository: WeatherRepository,
+    val torchMonitor: TorchMonitor,
+    val calendarMonitor: CalendarMonitor,
+    val alarmMonitor: AlarmMonitor,
+    val batteryMonitor: BatteryMonitor,
+    val hydrationManager: HydrationManager
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -842,6 +860,212 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setDefaultCoverModeHint(hint) }
     }
 
+    // Milestone 3: Search Provider & Gestures
+    fun setSearchBarProvider(provider: SearchBarProvider) {
+        viewModelScope.launch { preferencesDataStore.setSearchBarProvider(provider) }
+    }
+
+    fun setSwipeDownGesture(gesture: SwipeDownGesture) {
+        viewModelScope.launch { preferencesDataStore.setSwipeDownGesture(gesture) }
+    }
+
+    fun setDoubleTapGesture(gesture: DoubleTapGesture) {
+        viewModelScope.launch { preferencesDataStore.setDoubleTapGesture(gesture) }
+    }
+
+    // Milestone 3: At a Glance & Weather
+    fun setGlanceWeatherEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceWeatherEnabled(enabled) }
+    }
+
+    fun setGlanceTempUnitFahrenheit(useFahrenheit: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceTempUnitFahrenheit(useFahrenheit) }
+    }
+
+    fun setAtAGlanceTextTone(tone: AtAGlanceTextTone) {
+        viewModelScope.launch { preferencesDataStore.setAtAGlanceTextTone(tone) }
+    }
+
+    fun setGreetingEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGreetingEnabled(enabled) }
+    }
+
+    fun setGreetingUserName(name: String) {
+        viewModelScope.launch { preferencesDataStore.setGreetingUserName(name) }
+    }
+
+    fun setGreetingAsDefaultFirst(asFirst: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGreetingAsDefaultFirst(asFirst) }
+    }
+
+    fun refreshWeather(force: Boolean = true) {
+        viewModelScope.launch {
+            weatherRepository.refreshWeatherIfNeeded(uiState.value.settings, force = force)
+        }
+    }
+
+    fun saveManualCityAndFetch(city: String, onResult: ((Result<WeatherGlanceState>) -> Unit)? = null) {
+        viewModelScope.launch {
+            val result = weatherRepository.saveManualCityAndFetch(city)
+            onResult?.invoke(result)
+        }
+    }
+
+    fun clearManualCityAndFetchAuto() {
+        viewModelScope.launch {
+            preferencesDataStore.clearWeatherManualCity()
+            val updated = preferencesDataStore.settings.first()
+            weatherRepository.refreshWeatherIfNeeded(updated, force = true)
+        }
+    }
+
+    fun setGlanceMusicEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceMusicEnabled(enabled) }
+    }
+
+    fun setGlanceDeliveryEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceDeliveryEnabled(enabled) }
+    }
+
+    fun setDeliverySwiggyEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDeliverySwiggyEnabled(enabled) }
+    }
+
+    fun setDeliveryZomatoEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDeliveryZomatoEnabled(enabled) }
+    }
+
+    fun setDeliveryBlinkitEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDeliveryBlinkitEnabled(enabled) }
+    }
+
+    fun setDeliveryZeptoEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDeliveryZeptoEnabled(enabled) }
+    }
+
+    fun setDeliveryUberEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setDeliveryUberEnabled(enabled) }
+    }
+
+    fun setGlanceMapsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceMapsEnabled(enabled) }
+    }
+
+    fun setGlanceTorchEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceTorchEnabled(enabled) }
+    }
+
+    fun turnOffTorchOrDemo() {
+        if (GlanceLiveBridge.isTorchOn.value) {
+            torchMonitor.turnOffTorch()
+        } else {
+            GlanceLiveBridge.turnOffDemoTorch()
+        }
+    }
+
+    fun setGlanceCalendarEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setGlanceCalendarEnabled(enabled)
+            if (enabled) {
+                calendarMonitor.refreshNextEvent(uiState.value.settings.calendarLookaheadHours)
+            }
+        }
+    }
+
+    fun setCalendarLookaheadHours(hours: Int) {
+        viewModelScope.launch {
+            preferencesDataStore.setCalendarLookaheadHours(hours)
+            calendarMonitor.refreshNextEvent(hours)
+        }
+    }
+
+    fun refreshCalendarNow() {
+        viewModelScope.launch {
+            calendarMonitor.refreshNextEvent(uiState.value.settings.calendarLookaheadHours)
+        }
+    }
+
+    fun setGlanceAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setGlanceAlarmEnabled(enabled)
+            if (enabled) {
+                alarmMonitor.refresh(uiState.value.settings.alarmShowWindowHours)
+            }
+        }
+    }
+
+    fun setAlarmShowWindowHours(hours: Int) {
+        viewModelScope.launch {
+            preferencesDataStore.setAlarmShowWindowHours(hours)
+            alarmMonitor.refresh(hours)
+        }
+    }
+
+    fun setGlanceBatteryEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setGlanceBatteryEnabled(enabled) }
+    }
+
+    fun setLowBatteryThreshold(percent: Int) {
+        viewModelScope.launch { preferencesDataStore.setLowBatteryThreshold(percent) }
+    }
+
+    fun setShowChargingCard(show: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setShowChargingCard(show) }
+    }
+
+    // Milestone 3: Hydration Tracker
+    fun setHydrationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHydrationEnabled(enabled) }
+    }
+
+    fun setHydrationDailyGoalMl(goalMl: Int) {
+        viewModelScope.launch { preferencesDataStore.setHydrationDailyGoalMl(goalMl) }
+    }
+
+    fun setHydrationGlassSizeMl(sizeMl: Int) {
+        viewModelScope.launch { preferencesDataStore.setHydrationGlassSizeMl(sizeMl) }
+    }
+
+    fun setHydrationIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { preferencesDataStore.setHydrationIntervalMinutes(minutes) }
+    }
+
+    fun setHydrationStartHour(hour: Int) {
+        viewModelScope.launch { preferencesDataStore.setHydrationStartHour(hour) }
+    }
+
+    fun setHydrationEndHour(hour: Int) {
+        viewModelScope.launch { preferencesDataStore.setHydrationEndHour(hour) }
+    }
+
+    fun setHydrationAlwaysShowCard(alwaysShow: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHydrationAlwaysShowCard(alwaysShow) }
+    }
+
+    fun logHydrationGlass() {
+        viewModelScope.launch {
+            hydrationManager.logGlass()
+            GlanceLiveBridge.updateDemoState { it.copy(demoHydrationSnoozed = false) }
+        }
+    }
+
+    fun snoozeHydration15Min() {
+        viewModelScope.launch {
+            if (GlanceLiveBridge.demoState.value.demoHydrationDue) {
+                GlanceLiveBridge.snoozeDemoHydration()
+            } else {
+                hydrationManager.snooze15Min()
+            }
+        }
+    }
+
+    fun resetHydrationToday() {
+        viewModelScope.launch {
+            hydrationManager.resetToday()
+            GlanceLiveBridge.updateDemoState { it.copy(demoHydrationSnoozed = false) }
+        }
+    }
+
     private fun filterApps(allApps: List<AppInfo>, rawQuery: String): List<AppInfo> {
         val query = rawQuery.trim()
         if (query.isEmpty()) return allApps
@@ -922,7 +1146,13 @@ class LauncherViewModel(
                     return LauncherViewModel(
                         appRepository = appContainer.appRepository,
                         preferencesDataStore = appContainer.preferencesDataStore,
-                        workspaceItemDao = appContainer.workspaceItemDao
+                        workspaceItemDao = appContainer.workspaceItemDao,
+                        weatherRepository = appContainer.weatherRepository,
+                        torchMonitor = appContainer.torchMonitor,
+                        calendarMonitor = appContainer.calendarMonitor,
+                        alarmMonitor = appContainer.alarmMonitor,
+                        batteryMonitor = appContainer.batteryMonitor,
+                        hydrationManager = appContainer.hydrationManager
                     ) as T
                 }
             }

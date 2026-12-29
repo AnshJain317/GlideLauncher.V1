@@ -28,4 +28,9 @@
     <string name="settings_back_cd">Back</string>
     <string name="settings_no_results">No settings match \"%1$s\"</string>
     <string name="coming_next_milestone">Coming in next milestone</string>
+
+    <!-- Services -->
+    <string name="notification_listener_label">PixelCloneLauncher At a Glance</string>
+    <string name="accessibility_service_label">PixelCloneLauncher Gestures</string>
+    <string name="accessibility_service_description">Allows double-tap to lock the screen and swipe down to expand notifications from your Home screen. Cannot read screen content.</string>
 </resources>

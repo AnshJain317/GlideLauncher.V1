@@ -1,0 +1,367 @@
+package com.example.pixelclonelauncher.data.glance
+
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.graphics.createBitmap
+
+/**
+ * NotificationListenerService powering Live Delivery Orders (Swiggy, Zomato, Blinkit, Zepto, Uber),
+ * Google Maps Turn-by-Turn Navigation, and MediaSessionManager Now Playing.
+ * Stays safely idle when notification access isn't granted.
+ */
+class LauncherNotificationListenerService : NotificationListenerService() {
+
+    private var mediaSessionManager: MediaSessionManager? = null
+    private var trackedController: MediaController? = null
+
+    private val deliveryKeywords = listOf(
+        "order", "arriving", "picked up", "on the way", "preparing",
+        "delivery", "driver", "eta", "min", "out for delivery", "drop",
+        "packed", "dispatched", "reaching"
+    )
+    private val etaRegex = Regex(
+        """(?i)(arriving in\s+\d+\s*(?:mins?|minutes?|hr|hrs)|\b\d+\s*(?:mins?|minutes?)\b|\b\d+\s*hr(?:\s*\d+\s*min)?\b)"""
+    )
+
+    private val mediaCallback = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            publishMusicFromController(trackedController)
+        }
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            publishMusicFromController(trackedController)
+        }
+
+        override fun onSessionDestroyed() {
+            detachMediaController()
+            refreshActiveMediaSessions()
+        }
+    }
+
+    private val sessionsChangedListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+            selectBestMediaController(controllers)
+        }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        GlanceLiveBridge.setNotificationListenerConnected(true)
+
+        scanAllActiveNotifications()
+
+        runCatching {
+            val mgr = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+            mediaSessionManager = mgr
+            val component = ComponentName(this, LauncherNotificationListenerService::class.java)
+            mgr?.addOnActiveSessionsChangedListener(sessionsChangedListener, component)
+            val initial = mgr?.getActiveSessions(component)
+            selectBestMediaController(initial)
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        detachMediaController()
+        runCatching {
+            mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+        }
+        mediaSessionManager = null
+        GlanceLiveBridge.setNotificationListenerConnected(false)
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        scanAllActiveNotifications()
+        refreshActiveMediaSessions()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        // Re-scan immediately and exclude the removed key in case activeNotifications hasn't dropped it yet.
+        scanAllActiveNotifications(excludedKey = sbn?.key)
+        refreshActiveMediaSessions()
+    }
+
+    private fun refreshActiveMediaSessions() {
+        runCatching {
+            val mgr = mediaSessionManager ?: return
+            val component = ComponentName(this, LauncherNotificationListenerService::class.java)
+            selectBestMediaController(mgr.getActiveSessions(component))
+        }
+    }
+
+    private fun selectBestMediaController(controllers: List<MediaController>?) {
+        if (controllers.isNullOrEmpty()) {
+            detachMediaController()
+            GlanceLiveBridge.updateMusicState(MusicGlanceState())
+            return
+        }
+
+        // Prefer actively playing or buffering sessions first, then paused sessions with metadata.
+        val best = controllers.firstOrNull { controller ->
+            val st = controller.playbackState?.state
+            (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) &&
+                hasUsableMetadata(controller)
+        } ?: controllers.firstOrNull { controller ->
+            controller.playbackState?.state == PlaybackState.STATE_PAUSED &&
+                hasUsableMetadata(controller)
+        }
+
+        if (best == null) {
+            detachMediaController()
+            GlanceLiveBridge.updateMusicState(MusicGlanceState())
+            return
+        }
+
+        if (trackedController?.sessionToken != best.sessionToken) {
+            detachMediaController()
+            trackedController = best
+            runCatching { best.registerCallback(mediaCallback) }
+        }
+        GlanceLiveBridge.setActiveMediaController(best)
+        publishMusicFromController(best)
+    }
+
+    private fun detachMediaController() {
+        trackedController?.let { controller ->
+            runCatching { controller.unregisterCallback(mediaCallback) }
+        }
+        trackedController = null
+        GlanceLiveBridge.setActiveMediaController(null)
+    }
+
+    private fun hasUsableMetadata(controller: MediaController): Boolean {
+        val meta = controller.metadata ?: return false
+        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        return !title.isNullOrBlank()
+    }
+
+    private fun publishMusicFromController(controller: MediaController?) {
+        if (controller == null) {
+            GlanceLiveBridge.updateMusicState(MusicGlanceState())
+            return
+        }
+        val meta = controller.metadata
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: ""
+        if (title.isBlank()) {
+            GlanceLiveBridge.updateMusicState(MusicGlanceState())
+            return
+        }
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: ""
+        val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val state = controller.playbackState?.state
+        val isActive = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+
+        GlanceLiveBridge.updateMusicState(
+            MusicGlanceState(
+                title = title,
+                artist = artist,
+                packageName = controller.packageName.orEmpty(),
+                albumArt = art,
+                isPlaying = isActive,
+                hasActiveSession = true
+            )
+        )
+    }
+
+    private fun scanAllActiveNotifications(excludedKey: String? = null) {
+        val notifications = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val deliveries = mutableListOf<DeliveryGlanceState>()
+        var mapsNav: MapsNavigationGlanceState? = null
+
+        for (sbn in notifications) {
+            if (excludedKey != null && sbn.key == excludedKey) continue
+            val pkg = sbn.packageName ?: continue
+            val notification = sbn.notification ?: continue
+
+            if (pkg == MAPS_PACKAGE) {
+                val parsed = parseMapsNavigation(notification)
+                if (parsed != null && mapsNav == null) {
+                    mapsNav = parsed
+                }
+                continue
+            }
+
+            if (pkg in DELIVERY_PACKAGES) {
+                val parsed = parseDeliveryNotification(sbn, notification, pkg)
+                if (parsed != null) {
+                    deliveries.add(parsed)
+                }
+            }
+        }
+
+        deliveries.sortByDescending { it.postTimeMillis }
+        GlanceLiveBridge.updateDeliveryOrders(deliveries)
+        GlanceLiveBridge.updateMapsNavigation(mapsNav)
+    }
+
+    private fun extractTextFields(notification: Notification): ExtractedFields {
+        val extras = notification.extras
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val infoText = extras?.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.trim().orEmpty()
+        val ticker = notification.tickerText?.toString()?.trim().orEmpty()
+        return ExtractedFields(title, text, bigText, subText, infoText, ticker)
+    }
+
+    private data class ExtractedFields(
+        val title: String,
+        val text: String,
+        val bigText: String,
+        val subText: String,
+        val infoText: String,
+        val ticker: String
+    ) {
+        val combinedLower: String get() = "$title $text $bigText $subText $infoText $ticker".lowercase()
+    }
+
+    private fun parseMapsNavigation(notification: Notification): MapsNavigationGlanceState? {
+        val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isNavCategory = notification.category == Notification.CATEGORY_NAVIGATION
+        if (!isOngoing && !isNavCategory) return null
+
+        val fields = extractTextFields(notification)
+        val primary = fields.title.ifBlank { fields.bigText }.ifBlank { fields.text }.ifBlank { fields.ticker }
+        val secondary = when {
+            fields.title.isNotBlank() && fields.text.isNotBlank() -> fields.text
+            fields.title.isNotBlank() && fields.bigText.isNotBlank() -> fields.bigText
+            else -> fields.infoText
+        }
+        val eta = fields.subText.ifBlank { fields.infoText }.takeIf { it.isNotBlank() }
+        if (primary.isBlank() && secondary.isBlank()) return null
+
+        val iconBitmap = extractNotificationIconBitmap(notification)
+        return MapsNavigationGlanceState(
+            instruction = primary.ifBlank { secondary },
+            details = if (primary.isBlank()) "" else secondary,
+            etaText = eta,
+            maneuverIcon = iconBitmap,
+            contentIntent = notification.contentIntent
+        )
+    }
+
+    private fun parseDeliveryNotification(
+        sbn: StatusBarNotification,
+        notification: Notification,
+        pkg: String
+    ): DeliveryGlanceState? {
+        val extras = notification.extras ?: return null
+        val fields = extractTextFields(notification)
+
+        val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val progressVal = extras.getInt(Notification.EXTRA_PROGRESS, 0)
+        val hasProgress = progressMax > 0
+        val hasTrackingKeyword = deliveryKeywords.any { fields.combinedLower.contains(it) }
+
+        if (!isOngoing && !hasProgress && !hasTrackingKeyword) return null
+        val primaryTitle = fields.title.ifBlank { fields.ticker }
+        val statusText = fields.bigText.ifBlank { fields.text }.ifBlank { fields.subText }.ifBlank { fields.infoText }
+        if (primaryTitle.isBlank() && statusText.isBlank()) return null
+
+        val normalizedProgress = if (hasProgress) {
+            (progressVal.toFloat() / progressMax.toFloat()).coerceIn(0f, 1f)
+        } else {
+            -1f
+        }
+        val etaMatch = etaRegex.find(
+            "${fields.title} $statusText ${fields.subText} ${fields.infoText}"
+        )?.value?.trim()
+
+        val brand = DeliveryBrand.fromPackage(pkg)
+        return DeliveryGlanceState(
+            key = sbn.key,
+            packageName = pkg,
+            brand = brand,
+            title = primaryTitle.ifBlank { "${brand.displayName} order" },
+            statusText = statusText,
+            etaText = etaMatch,
+            progress = normalizedProgress,
+            contentIntent = notification.contentIntent,
+            postTimeMillis = sbn.postTime
+        )
+    }
+
+    private fun extractNotificationIconBitmap(notification: Notification): Bitmap? {
+        return runCatching {
+            val large: Icon? = notification.getLargeIcon()
+            val small: Icon? = notification.smallIcon
+            val drawable: Drawable? = large?.loadDrawable(this) ?: small?.loadDrawable(this)
+            drawable?.let { drawableToBitmap(it, 72) }
+        }.getOrNull()
+    }
+
+    private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            return drawable.bitmap
+        }
+        val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else sizePx
+        val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else sizePx
+        val bitmap = createBitmap(width.coerceAtMost(128), height.coerceAtMost(128))
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.draw(canvas)
+        return bitmap
+    }
+
+    companion object {
+        const val MAPS_PACKAGE = "com.google.android.apps.maps"
+        val DELIVERY_PACKAGES = setOf(
+            "in.swiggy.android",
+            "com.application.zomato",
+            "com.grofers.customerapp",
+            "com.zeptoconsumerapp",
+            "com.ubercab"
+        )
+
+        fun isNotificationAccessEnabled(context: Context): Boolean {
+            return runCatching {
+                val flat = Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners"
+                ) ?: return false
+                val expected = ComponentName(context, LauncherNotificationListenerService::class.java)
+                flat.split(":").any { entry ->
+                    val parsed = ComponentName.unflattenFromString(entry)
+                    parsed != null &&
+                        parsed.packageName == expected.packageName &&
+                        parsed.className == expected.className
+                }
+            }.getOrDefault(false)
+        }
+
+        /**
+         * Safely asks Android to rebind the NotificationListenerService when access is granted
+         * but the service hasn't bound yet (e.g. after returning from Settings on ON_RESUME).
+         */
+        fun requestRebindIfEnabled(context: Context) {
+            if (!isNotificationAccessEnabled(context)) return
+            if (GlanceLiveBridge.isNotificationListenerConnected.value) return
+            runCatching {
+                val component = ComponentName(context, LauncherNotificationListenerService::class.java)
+                requestRebind(component)
+            }
+        }
+    }
+}

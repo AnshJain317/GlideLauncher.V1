@@ -19,12 +19,17 @@ enum class SettingsCategory(
     ),
     HOME_SCREEN(
         title = "Home screen",
-        subtitle = "At a Glance, app labels & grid layout",
+        subtitle = "Grid layout, icon size, labels & desktop lock",
         iconRes = R.drawable.ic_home
+    ),
+    AT_A_GLANCE(
+        title = "At a Glance",
+        subtitle = "Weather, live cards, hydration, battery & demo mode",
+        iconRes = R.drawable.ic_glance_sparkle
     ),
     DOCK(
         title = "Dock",
-        subtitle = "Visibility, icon count, backdrop & search shortcut",
+        subtitle = "Visibility, icon count, search provider & shortcut",
         iconRes = R.drawable.ic_dock
     ),
     APP_DRAWER(
@@ -37,17 +42,16 @@ enum class SettingsCategory(
         subtitle = "Folder shapes, blur style & Cover Mode",
         iconRes = R.drawable.ic_folder
     ),
+    GESTURES(
+        title = "Gestures",
+        subtitle = "Swipe down, double-tap lock & accessibility setup",
+        iconRes = R.drawable.ic_gesture
+    ),
     WIDGETS(
         title = "Widgets",
         subtitle = "Rounded corners, padding & widget picker",
         iconRes = R.drawable.ic_widgets,
         milestoneBadge = "M4"
-    ),
-    GESTURES(
-        title = "Gestures",
-        subtitle = "Home swipe gestures & per-icon actions",
-        iconRes = R.drawable.ic_gesture,
-        milestoneBadge = "M3"
     ),
     BACKUP_RESTORE(
         title = "Backup & restore",

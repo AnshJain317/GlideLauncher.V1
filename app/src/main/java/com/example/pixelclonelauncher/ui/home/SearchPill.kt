@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 
 /**
@@ -48,6 +50,7 @@ fun SearchPill(
     onLensClick: () -> Unit,
     onShortcutClick: (SearchPillShortcut) -> Unit,
     modifier: Modifier = Modifier,
+    provider: SearchBarProvider = SearchBarProvider.GOOGLE,
     isDarkTheme: Boolean = isSystemInDarkTheme()
 ) {
     val pillShape = RoundedCornerShape(50)
@@ -120,11 +123,55 @@ fun SearchPill(
                 .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_google_g),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp)
-            )
+            when (provider) {
+                SearchBarProvider.GOOGLE -> {
+                    Image(
+                        painter = painterResource(R.drawable.ic_google_g),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                SearchBarProvider.DUCKDUCKGO -> {
+                    Image(
+                        painter = painterResource(R.drawable.ic_search_duck),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "DuckDuckGo",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = iconTint.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(start = 10.dp)
+                    )
+                }
+                SearchBarProvider.BRAVE -> {
+                    Image(
+                        painter = painterResource(R.drawable.ic_search_brave),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Brave",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = iconTint.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(start = 10.dp)
+                    )
+                }
+                SearchBarProvider.LOCAL_APP_SEARCH -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Text(
+                        text = "Search apps",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = iconTint.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(start = 10.dp)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 

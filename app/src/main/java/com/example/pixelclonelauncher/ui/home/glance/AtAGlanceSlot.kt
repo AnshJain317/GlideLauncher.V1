@@ -1,0 +1,355 @@
+package com.example.pixelclonelauncher.ui.home.glance
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pixelclonelauncher.data.glance.AlarmMonitor
+import com.example.pixelclonelauncher.data.glance.BatteryMonitor
+import com.example.pixelclonelauncher.data.glance.CalendarMonitor
+import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
+import com.example.pixelclonelauncher.data.local.LauncherSettings
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.LocalTime
+
+/**
+ * Compact, borderless Pixel Smartspace slot anchored strictly to the top-left of Page 0
+ * inside WorkspaceGrid. No full-width frosted banner wrappers — floats directly on wallpaper.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AtAGlanceSlot(
+    settings: LauncherSettings,
+    isDragActive: Boolean,
+    useDarkText: Boolean,
+    onDateClick: () -> Unit,
+    onRefreshWeather: () -> Unit,
+    onRefreshChargeTime: () -> Unit = {},
+    onTurnOffTorch: () -> Unit,
+    onAddHydrationGlass: () -> Unit,
+    onSnoozeHydration15m: () -> Unit,
+    onInteractionActiveChange: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val palette = remember(useDarkText) { SmartspacePalette(useDarkText = useDarkText) }
+
+    val weatherState by GlanceLiveBridge.weatherState.collectAsStateWithLifecycle()
+    val musicState by GlanceLiveBridge.realMusicState.collectAsStateWithLifecycle()
+    val deliveryOrders by GlanceLiveBridge.deliveryOrders.collectAsStateWithLifecycle()
+    val mapsNav by GlanceLiveBridge.mapsNavigation.collectAsStateWithLifecycle()
+    val isTorchOn by GlanceLiveBridge.isTorchOn.collectAsStateWithLifecycle()
+    val calendarEvent by GlanceLiveBridge.calendarEvent.collectAsStateWithLifecycle()
+    val nextAlarm by GlanceLiveBridge.nextAlarm.collectAsStateWithLifecycle()
+    val batteryState by GlanceLiveBridge.batteryState.collectAsStateWithLifecycle()
+    val demoState by GlanceLiveBridge.demoState.collectAsStateWithLifecycle()
+
+    var currentDate by remember { mutableStateOf(LocalDate.now()) }
+    var currentHour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showForecastSheet by remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                currentDate = LocalDate.now()
+                currentHour = LocalTime.now().hour
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose {
+            onInteractionActiveChange(false)
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            currentDate = LocalDate.now()
+            currentHour = LocalTime.now().hour
+            nowMillis = System.currentTimeMillis()
+            onRefreshChargeTime()
+        }
+    }
+
+    val demoMusic = remember(demoState) { GlanceLiveBridge.getDemoMusicState() }
+
+    val cards = remember(
+        settings,
+        weatherState,
+        musicState,
+        deliveryOrders,
+        mapsNav,
+        isTorchOn,
+        calendarEvent,
+        nextAlarm,
+        batteryState,
+        demoState,
+        demoMusic,
+        nowMillis
+    ) {
+        buildGlanceCards(
+            settings = settings,
+            realWeather = weatherState,
+            realMusic = musicState,
+            realDeliveries = deliveryOrders,
+            realMapsNav = mapsNav,
+            realTorchOn = isTorchOn,
+            realCalendar = calendarEvent,
+            realAlarm = nextAlarm,
+            realBattery = batteryState,
+            demo = demoState,
+            demoMusic = demoMusic,
+            nowMillis = nowMillis
+        )
+    }
+
+    var previousUrgentKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val renderCard: @Composable (GlanceCardModel) -> Unit = { card ->
+        when (card) {
+            is GlanceCardModel.MapsNavigation -> MapsNavigationCard(
+                data = card.data,
+                palette = palette,
+                onClick = {
+                    val sent = runCatching { card.data.contentIntent?.send() != null }.getOrDefault(false)
+                    if (!sent) {
+                        val launch = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(launch) }
+                        } else {
+                            Toast.makeText(context, "Demo navigation active", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+            is GlanceCardModel.TorchOn -> TorchOnCard(
+                palette = palette,
+                onTurnOff = onTurnOffTorch
+            )
+            is GlanceCardModel.LiveDelivery -> LiveDeliveryCard(
+                data = card.data,
+                palette = palette,
+                onClick = {
+                    val sent = runCatching { card.data.contentIntent?.send() != null }.getOrDefault(false)
+                    if (!sent) {
+                        val launch = context.packageManager.getLaunchIntentForPackage(card.data.packageName)
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(launch) }
+                        } else {
+                            Toast.makeText(context, "Demo ${card.data.brand.displayName} order", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+            is GlanceCardModel.CalendarEvent -> CalendarEventCard(
+                data = card.data,
+                nowMillis = nowMillis,
+                palette = palette,
+                onClick = {
+                    if (card.data.isDemo) {
+                        onDateClick()
+                    } else {
+                        CalendarMonitor.openCalendarEvent(context, card.data.eventId)
+                    }
+                }
+            )
+            is GlanceCardModel.HydrationDue -> HydrationGlanceCard(
+                data = card.data,
+                isDue = true,
+                palette = palette,
+                onAddGlass = onAddHydrationGlass,
+                onSnooze15m = onSnoozeHydration15m
+            )
+            is GlanceCardModel.MusicNowPlaying -> MusicNowPlayingCard(
+                data = card.data,
+                palette = palette,
+                onBodyClick = { GlanceLiveBridge.openMusicApp(context) },
+                onTogglePlayPause = { GlanceLiveBridge.togglePlayPause() },
+                onSkipNext = { GlanceLiveBridge.skipNext() }
+            )
+            is GlanceCardModel.AlarmUpcoming -> AlarmUpcomingCard(
+                data = card.data,
+                nowMillis = nowMillis,
+                palette = palette,
+                onClick = { AlarmMonitor.openAlarms(context, card.data) }
+            )
+            is GlanceCardModel.BatteryAlert -> BatteryAlertCard(
+                kind = card.kind,
+                state = card.state,
+                palette = palette,
+                onClick = { BatteryMonitor.openBatterySettings(context) }
+            )
+            is GlanceCardModel.DateAndWeather -> DateAndWeatherCard(
+                currentDate = currentDate,
+                model = card,
+                palette = palette,
+                onDateClick = onDateClick,
+                onWeatherClick = { showForecastSheet = true }
+            )
+            is GlanceCardModel.Greeting -> GreetingCard(
+                model = card,
+                currentHour = currentHour,
+                palette = palette,
+                onWeatherClick = { showForecastSheet = true },
+                onHydrationClick = onAddHydrationGlass,
+                onBatteryClick = { BatteryMonitor.openBatterySettings(context) }
+            )
+            is GlanceCardModel.HydrationProgress -> HydrationGlanceCard(
+                data = card.data,
+                isDue = false,
+                palette = palette,
+                onAddGlass = onAddHydrationGlass,
+                onSnooze15m = onSnoozeHydration15m
+            )
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.TopStart,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, end = 2.dp, top = 4.dp)
+            .clipToBounds()
+    ) {
+        if (cards.size <= 1) {
+            cards.firstOrNull()?.let { renderCard(it) }
+        } else {
+            val pagerState = rememberPagerState(pageCount = { cards.size })
+
+            val currentUrgentKeys = remember(cards) {
+                cards.filter { it.isUrgent }.map { it.stableKey }.toSet()
+            }
+            LaunchedEffect(currentUrgentKeys) {
+                val hasNewUrgent = currentUrgentKeys.any { it !in previousUrgentKeys }
+                previousUrgentKeys = currentUrgentKeys
+                if (hasNewUrgent && pagerState.currentPage != 0) {
+                    pagerState.animateScrollToPage(0)
+                }
+            }
+            LaunchedEffect(cards.size) {
+                if (pagerState.currentPage >= cards.size) {
+                    pagerState.animateScrollToPage((cards.size - 1).coerceAtLeast(0))
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        try {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val anyDown = event.changes.any { it.pressed }
+                                    onInteractionActiveChange(anyDown)
+                                }
+                            }
+                        } finally {
+                            onInteractionActiveChange(false)
+                        }
+                    }
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isDragActive,
+                    pageSpacing = 12.dp,
+                    beyondViewportPageCount = 0,
+                    key = { index -> cards.getOrNull(index)?.stableKey ?: "fallback_$index" },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(62.dp)
+                        .clipToBounds()
+                ) { pageIndex ->
+                    val card = cards.getOrNull(pageIndex) ?: return@HorizontalPager
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        renderCard(card)
+                    }
+                }
+
+                // Tiny left-aligned Pixel pagination indicator strip
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(top = 6.dp, start = 2.dp)
+                        .height(8.dp)
+                ) {
+                    repeat(cards.size) { index ->
+                        val isSelected = index == pagerState.currentPage
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (isSelected) 12.dp else 4.dp,
+                            label = "smartspaceDotWidth"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(dotWidth)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isSelected) palette.dotActive else palette.dotInactive
+                                )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showForecastSheet && weatherState.hasValidData) {
+        WeatherForecastBottomSheet(
+            weather = weatherState,
+            useFahrenheit = settings.glanceTempUnitFahrenheit,
+            onRefresh = onRefreshWeather,
+            onDismiss = { showForecastSheet = false }
+        )
+    }
+}

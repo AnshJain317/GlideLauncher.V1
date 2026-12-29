@@ -54,15 +54,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
+import com.example.pixelclonelauncher.data.local.SwipeDownGesture
 import kotlin.math.roundToInt
 
 /**
  * Searchable Lawnchair-style Material 3 Expressive Settings Hub.
  * Includes direct 0%–100% opacity controls, Blur Intensity (0–150 px), Live Glass Preview,
- * and optional Dock background controls backed by DataStore.
+ * optional Dock background controls, At a Glance Engine, Search Providers & Home Gestures.
  */
 @Composable
     fun SettingsScreen(
@@ -81,6 +84,9 @@ import kotlin.math.roundToInt
         onSetShowDockBackground: (Boolean) -> Unit,
         onSetDockBackgroundOpacity: (Float) -> Unit,
         onSetSearchPillShortcut: (SearchPillShortcut) -> Unit,
+        onSetSearchBarProvider: (SearchBarProvider) -> Unit,
+        onSetSwipeDownGesture: (SwipeDownGesture) -> Unit,
+        onSetDoubleTapGesture: (DoubleTapGesture) -> Unit,
         onSetShowAtAGlance: (Boolean) -> Unit,
         onSetHideHomeLabels: (Boolean) -> Unit,
         onSetHomeGridColumns: (Int) -> Unit,
@@ -92,11 +98,15 @@ import kotlin.math.roundToInt
         onSetFolderBlurEnabled: (Boolean) -> Unit,
         onSetHapticFeedbackEnabled: (Boolean) -> Unit,
         onSetStatusBarIconTint: (String) -> Unit,
+        glanceActions: AtAGlanceSettingsActions,
         modifier: Modifier = Modifier
     ) {
     var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showShortcutDialog by remember { mutableStateOf(false) }
+    var showSearchProviderDialog by remember { mutableStateOf(false) }
+    var showSwipeDownDialog by remember { mutableStateOf(false) }
+    var showDoubleTapDialog by remember { mutableStateOf(false) }
     var showFolderShapeDialog by remember { mutableStateOf(false) }
 
     val bottomInsetDp = with(LocalDensity.current) {
@@ -150,7 +160,11 @@ import kotlin.math.roundToInt
             onSetShowDockBackground = onSetShowDockBackground,
             onSetDockBackgroundOpacity = onSetDockBackgroundOpacity,
             onOpenShortcutPicker = { showShortcutDialog = true },
+            onOpenSearchProviderPicker = { showSearchProviderDialog = true },
+            onOpenSwipeDownPicker = { showSwipeDownDialog = true },
+            onOpenDoubleTapPicker = { showDoubleTapDialog = true },
             onOpenFolderShapePicker = { showFolderShapeDialog = true },
+            onOpenAtAGlanceCategory = { selectedCategory = SettingsCategory.AT_A_GLANCE },
             onSetShowAtAGlance = onSetShowAtAGlance,
             onSetHideHomeLabels = onSetHideHomeLabels,
             onSetHomeGridColumns = onSetHomeGridColumns,
@@ -267,6 +281,7 @@ import kotlin.math.roundToInt
                             settings = settings,
                             isSystemBlurSupported = isSystemBlurSupported,
                             actions = actions,
+                            glanceActions = glanceActions,
                             bottomPadding = bottomInsetDp
                         )
                     }
@@ -280,6 +295,30 @@ import kotlin.math.roundToInt
             selected = settings.searchPillShortcut,
             onSelect = onSetSearchPillShortcut,
             onDismiss = { showShortcutDialog = false }
+        )
+    }
+
+    if (showSearchProviderDialog) {
+        SearchBarProviderDialog(
+            selected = settings.searchBarProvider,
+            onSelect = onSetSearchBarProvider,
+            onDismiss = { showSearchProviderDialog = false }
+        )
+    }
+
+    if (showSwipeDownDialog) {
+        SwipeDownGestureDialog(
+            selected = settings.swipeDownGesture,
+            onSelect = onSetSwipeDownGesture,
+            onDismiss = { showSwipeDownDialog = false }
+        )
+    }
+
+    if (showDoubleTapDialog) {
+        DoubleTapGestureDialog(
+            selected = settings.doubleTapGesture,
+            onSelect = onSetDoubleTapGesture,
+            onDismiss = { showDoubleTapDialog = false }
         )
     }
 
@@ -443,6 +482,7 @@ private fun SettingsCategoryDetail(
     settings: LauncherSettings,
     isSystemBlurSupported: Boolean,
     actions: SettingsActions,
+    glanceActions: AtAGlanceSettingsActions,
     bottomPadding: androidx.compose.ui.unit.Dp
 ) {
     LazyColumn(
@@ -508,16 +548,23 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.LOCK_DESKTOP, settings, isSystemBlurSupported, actions)
                     }
                 }
-                item { SettingsSectionHeader("At a Glance (Upcoming)") }
+                item { SettingsSectionHeader("At a Glance") }
                 item {
                     SettingsCardGroup {
-                        SettingsPlaceholderRow("At a Glance weather & calendar", "Open-Meteo + next event", "M3")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Live Delivery & Maps", "Notification listeners", "M3")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Hydration Reminder", "Daily custom target", "M3")
+                        SettingsChoiceRow(
+                            title = "Configure At a Glance",
+                            currentValue = "Weather, live orders, maps, calendar, alarms, hydration & demo mode",
+                            onClick = actions.onOpenAtAGlanceCategory
+                        )
                     }
                 }
+            }
+
+            SettingsCategory.AT_A_GLANCE -> {
+                atAGlanceSettingsItems(
+                    settings = settings,
+                    actions = glanceActions
+                )
             }
 
             SettingsCategory.DOCK -> {
@@ -532,15 +579,15 @@ private fun SettingsCategoryDetail(
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.DOCK_BACKGROUND_OPACITY, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
+                        RenderSettingEntry(SettingId.SEARCH_BAR_PROVIDER, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
                         RenderSettingEntry(SettingId.SEARCH_PILL_SHORTCUT, settings, isSystemBlurSupported, actions)
                     }
                 }
                 item { SettingsSectionHeader("Upcoming") }
                 item {
                     SettingsCardGroup {
-                        SettingsPlaceholderRow("Swipeable dock pages", "Multiple dock rows", "M3")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Search bar provider", "Custom search engine", "M3")
+                        SettingsPlaceholderRow("Swipeable dock pages", "Multiple dock rows", "M4")
                     }
                 }
             }
@@ -619,16 +666,11 @@ private fun SettingsCategoryDetail(
             }
 
             SettingsCategory.GESTURES -> {
-                item { SettingsSectionHeader("Planned for Milestone 3") }
-                item {
-                    SettingsCardGroup {
-                        SettingsPlaceholderRow("Swipe down on Home", "Notifications shade or search", "M3")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Double-tap to lock", "Coming in next milestone", "M3")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Swipe up action", "App drawer or instant search", "M3")
-                    }
-                }
+                gesturesSettingsItems(
+                    settings = settings,
+                    onOpenSwipeDownPicker = actions.onOpenSwipeDownPicker,
+                    onOpenDoubleTapPicker = actions.onOpenDoubleTapPicker
+                )
             }
 
             SettingsCategory.BACKUP_RESTORE -> {
@@ -756,6 +798,24 @@ private fun RenderSettingEntry(
             onClick = actions.onOpenShortcutPicker
         )
 
+        SettingId.SEARCH_BAR_PROVIDER -> SettingsChoiceRow(
+            title = "Search bar provider",
+            currentValue = settings.searchBarProvider.displayName,
+            onClick = actions.onOpenSearchProviderPicker
+        )
+
+        SettingId.SWIPE_DOWN_GESTURE -> SettingsChoiceRow(
+            title = "Swipe down on Home",
+            currentValue = settings.swipeDownGesture.displayName,
+            onClick = actions.onOpenSwipeDownPicker
+        )
+
+        SettingId.DOUBLE_TAP_GESTURE -> SettingsChoiceRow(
+            title = "Double-tap empty Home",
+            currentValue = settings.doubleTapGesture.displayName,
+            onClick = actions.onOpenDoubleTapPicker
+        )
+
         SettingId.SHOW_AT_A_GLANCE -> SettingsSwitchRow(
             title = "Show At a Glance header",
             subtitle = "Display top date header on the Home screen",
@@ -858,7 +918,11 @@ private data class SettingsActions(
     val onSetShowDockBackground: (Boolean) -> Unit,
     val onSetDockBackgroundOpacity: (Float) -> Unit,
     val onOpenShortcutPicker: () -> Unit,
+    val onOpenSearchProviderPicker: () -> Unit,
+    val onOpenSwipeDownPicker: () -> Unit,
+    val onOpenDoubleTapPicker: () -> Unit,
     val onOpenFolderShapePicker: () -> Unit,
+    val onOpenAtAGlanceCategory: () -> Unit,
     val onSetShowAtAGlance: (Boolean) -> Unit,
     val onSetHideHomeLabels: (Boolean) -> Unit,
     val onSetHomeGridColumns: (Int) -> Unit,
@@ -885,6 +949,9 @@ private enum class SettingId {
     SHOW_DOCK_BACKGROUND,
     DOCK_BACKGROUND_OPACITY,
     SEARCH_PILL_SHORTCUT,
+    SEARCH_BAR_PROVIDER,
+    SWIPE_DOWN_GESTURE,
+    DOUBLE_TAP_GESTURE,
     SHOW_AT_A_GLANCE,
     HIDE_HOME_LABELS,
     HOME_GRID,
@@ -996,6 +1063,27 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "shortcut gemini translate song weather dictionary pill search"
     ),
     SearchableSettingEntry(
+        SettingId.SEARCH_BAR_PROVIDER,
+        SettingsCategory.DOCK,
+        "Search bar provider",
+        "Google, DuckDuckGo, Brave, or Local App Search",
+        "search provider engine google duckduckgo brave local app"
+    ),
+    SearchableSettingEntry(
+        SettingId.SWIPE_DOWN_GESTURE,
+        SettingsCategory.GESTURES,
+        "Swipe down on Home",
+        "Expand notifications, open app search, or none",
+        "gesture swipe down notifications shade search"
+    ),
+    SearchableSettingEntry(
+        SettingId.DOUBLE_TAP_GESTURE,
+        SettingsCategory.GESTURES,
+        "Double-tap empty Home",
+        "Lock screen, open app search, or none",
+        "gesture double tap lock screen sleep"
+    ),
+    SearchableSettingEntry(
         SettingId.SHOW_AT_A_GLANCE,
         SettingsCategory.HOME_SCREEN,
         "Show At a Glance header",
@@ -1085,13 +1173,6 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "Widget corner radius & padding",
         "Resize & overlap controls",
         "widget picker radius padding resize"
-    ),
-    SearchableSettingEntry(
-        SettingId.PLACEHOLDER_GESTURES,
-        SettingsCategory.GESTURES,
-        "Home swipe gestures",
-        "Double tap lock & per-icon actions",
-        "gesture swipe double tap lock customize"
     ),
     SearchableSettingEntry(
         SettingId.PLACEHOLDER_BACKUP,

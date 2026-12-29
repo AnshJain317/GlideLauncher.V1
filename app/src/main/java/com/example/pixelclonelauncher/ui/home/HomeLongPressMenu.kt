@@ -91,7 +91,7 @@ fun HomeLongPressMenu(
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                        alpha = if (blurEnabled) 0.90f else 0.98f
+                        alpha = if (blurEnabled) 0.96f else 0.99f
                     ),
                     tonalElevation = 6.dp,
                     shadowElevation = 10.dp,

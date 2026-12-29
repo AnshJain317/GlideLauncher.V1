@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.ui.HomeRevealEvent
@@ -62,7 +64,10 @@ fun HomeScreen(
     showDockBackground: Boolean,
     dockBackgroundOpacity: Float,
     showAtAGlance: Boolean,
+    useDarkAtAGlanceText: Boolean = false,
     searchPillShortcut: SearchPillShortcut,
+    searchBarProvider: SearchBarProvider = SearchBarProvider.GOOGLE,
+    settings: LauncherSettings,
     dragController: LauncherDragController,
     folderShape: String = "Circle",
     hideHomeAppLabels: Boolean = false,
@@ -79,7 +84,13 @@ fun HomeScreen(
     onAppClick: (AppInfo, Rect?) -> Unit,
     onPinnedShortcutClick: ((pkg: String, shortcutId: String, userHandle: UserHandle, bounds: Rect?) -> Unit)? = null,
     onAtAGlanceClick: () -> Unit,
+    onRefreshWeather: () -> Unit = {},
+    onRefreshChargeTime: () -> Unit = {},
+    onTurnOffTorch: () -> Unit = {},
+    onAddHydrationGlass: () -> Unit = {},
+    onSnoozeHydration15m: () -> Unit = {},
     onEmptySpaceLongPress: () -> Unit,
+    onEmptySpaceDoubleTap: () -> Unit = {},
     onSearchClick: () -> Unit,
     onVoiceClick: () -> Unit,
     onLensClick: () -> Unit,
@@ -161,23 +172,29 @@ fun HomeScreen(
         }
 
         val horizontalPadding = if (maxWidth >= 600.dp) 36.dp else 18.dp
-        val topScrimHeight = with(density) {
-            (WindowInsets.statusBars.getTop(this) + 120).toDp()
-        }
+        val topScrimHeight = 128.dp
 
-        // Subtle wallpaper edge scrims for legible system bars, date header, and dock.
+        // Smooth top-edge scrim behind status bar & At a Glance so text pops over bright corners
+        // without darkening the center of the wallpaper.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(topScrimHeight)
                 .align(Alignment.TopCenter)
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.24f),
-                            Color.Transparent
+                    if (useDarkAtAGlanceText) {
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.14f),
+                            0.55f to Color.White.copy(alpha = 0.05f),
+                            1f to Color.Transparent
                         )
-                    )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.30f),
+                            0.55f to Color.Black.copy(alpha = 0.14f),
+                            1f to Color.Transparent
+                        )
+                    }
                 )
         )
         Box(
@@ -212,6 +229,11 @@ fun HomeScreen(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
+                        onDoubleClick = {
+                            if (dragController.activeDrag == null && dragController.longPressedItem == null) {
+                                onEmptySpaceDoubleTap()
+                            }
+                        },
                         onLongClick = {
                             if (dragController.activeDrag == null && dragController.longPressedItem == null) {
                                 if (hapticFeedbackEnabled) {
@@ -227,8 +249,15 @@ fun HomeScreen(
                     allApps = allApps,
                     pagerState = pagerState,
                     dragController = dragController,
+                    settings = settings,
                     showAtAGlance = showAtAGlance,
+                    useDarkAtAGlanceText = useDarkAtAGlanceText,
                     onAtAGlanceClick = onAtAGlanceClick,
+                    onRefreshWeather = onRefreshWeather,
+                    onRefreshChargeTime = onRefreshChargeTime,
+                    onTurnOffTorch = onTurnOffTorch,
+                    onAddHydrationGlass = onAddHydrationGlass,
+                    onSnoozeHydration15m = onSnoozeHydration15m,
                     idleHorizontalPadding = horizontalPadding,
                     columns = homeGridColumns,
                     rows = homeGridRows,
@@ -294,6 +323,7 @@ fun HomeScreen(
 
             SearchPill(
                 shortcut = searchPillShortcut,
+                provider = searchBarProvider,
                 onSearchClick = onSearchClick,
                 onVoiceClick = onVoiceClick,
                 onLensClick = onLensClick,

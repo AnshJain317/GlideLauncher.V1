@@ -39,9 +39,9 @@ All settings screens must include `navigationBarsPadding()` so bottom text never
 
 ## 4. Phased Build Roadmap
 - Milestone 1 & 1.5 (Done): Core Shell, Dock, Search Pill, Frosted Blurred Android 17 App Drawer, Direct Opacity Controls, Long-Press Home Card, Settings Hub shell.
-- Milestone 2 (Current): Multi-page Workspace Grid, Room Persistence, Drag-and-Drop (Home, Dock, Drawer-to-Home), Custom-Shape Folders + Cover Mode, Long-Press App Shortcuts & Per-Icon Customize, Home/Folder Settings.
-- Milestone 3 (Next): Full Interactive At a Glance Engine (all 7 smart cards + NotificationListenerService + Hydration Settings + Demo Preview Mode), Search Pill Providers, and Home Gestures.
-- Milestone 4: Native Android Widgets (`AppWidgetHost`), Grouped Blurred Widget Picker, Resize & Corner Radius Controls.
+- Milestone 2 (Done): Multi-page Workspace Grid, Room Persistence, Drag-and-Drop (Home, Dock, Drawer-to-Home), Custom-Shape Folders + Cover Mode, Long-Press App Shortcuts & Per-Icon Customize, Home/Folder Settings.
+- Milestone 3 (Current): Full Interactive At a Glance Engine (Date & Weather, Music Now Playing, Live Delivery Orders, Maps Navigation, Torch ON, Upcoming Calendar Events, Upcoming Alarms, Hydration Tracker, Battery Low/Charging ETA/Full + Emulator Demo Mode), Priority Engine, Search Pill Providers, Accessibility Service & Home Gestures (Swipe Down + Double-Tap Lock).
+- Milestone 4: Native Android Widgets (`AppWidgetHost`), Grouped Blurred Widget Picker, Resize & Corner Radius Controls, Swipeable Dock Pages.
 - Milestone 5: External Icon Packs, 20+ Icon Shapes, Forced Monochrome Themed Icons, Drawer Hidden Apps & Folders, Live Settings Search, and JSON Backup & Restore.
 
 ## 5. Strict Engineering Rules

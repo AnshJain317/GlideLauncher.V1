@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,8 +45,10 @@ import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.ItemType
+import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.ui.components.AppIconTile
+import com.example.pixelclonelauncher.ui.home.glance.AtAGlanceSlot
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -54,8 +57,15 @@ fun WorkspaceGrid(
     allApps: List<AppInfo>,
     pagerState: PagerState,
     dragController: LauncherDragController,
+    settings: LauncherSettings,
     showAtAGlance: Boolean = true,
+    useDarkAtAGlanceText: Boolean = false,
     onAtAGlanceClick: () -> Unit = {},
+    onRefreshWeather: () -> Unit = {},
+    onRefreshChargeTime: () -> Unit = {},
+    onTurnOffTorch: () -> Unit = {},
+    onAddHydrationGlass: () -> Unit = {},
+    onSnoozeHydration15m: () -> Unit = {},
     idleHorizontalPadding: Dp = 18.dp,
     columns: Int = 4,
     rows: Int = 5,
@@ -85,11 +95,12 @@ fun WorkspaceGrid(
 
     val cardShape = RoundedCornerShape(24.dp)
     val longPressCtx = dragController.longPressContext
+    var isTouchingAtAGlance by remember { mutableStateOf(false) }
 
     // Full-width HorizontalPager (0.dp contentPadding) so grid cell coordinates NEVER jump mid-drag.
     HorizontalPager(
         state = pagerState,
-        userScrollEnabled = dragController.activeDrag == null,
+        userScrollEnabled = dragController.activeDrag == null && !isTouchingAtAGlance,
         beyondViewportPageCount = 1,
         contentPadding = PaddingValues(0.dp),
         pageSpacing = 0.dp,
@@ -120,9 +131,11 @@ fun WorkspaceGrid(
         val isDragging = dragController.activeDrag != null
 
         // Fixed horizontal padding applied inside each page so bounds never shift during drag.
+        // clipToBounds ensures Page 0 content (including At a Glance) never bleeds onto Page 1+.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .padding(horizontal = idleHorizontalPadding)
                 .then(
                     if (isDragging) {
@@ -144,12 +157,20 @@ fun WorkspaceGrid(
             Column(modifier = Modifier.fillMaxSize()) {
                 // At a Glance slot lives STRICTLY inside Page 0 so it scrolls away cleanly on Page 1+.
                 if (page == 0 && showAtAGlance) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    AtAGlanceHeader(
-                        onClick = onAtAGlanceClick,
+                    AtAGlanceSlot(
+                        settings = settings,
+                        isDragActive = dragController.isDragging,
+                        useDarkText = useDarkAtAGlanceText,
+                        onDateClick = onAtAGlanceClick,
+                        onRefreshWeather = onRefreshWeather,
+                        onRefreshChargeTime = onRefreshChargeTime,
+                        onTurnOffTorch = onTurnOffTorch,
+                        onAddHydrationGlass = onAddHydrationGlass,
+                        onSnoozeHydration15m = onSnoozeHydration15m,
+                        onInteractionActiveChange = { isTouchingAtAGlance = it },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 6.dp, bottom = 6.dp)
+                            .padding(bottom = 6.dp)
                     )
                 }
 

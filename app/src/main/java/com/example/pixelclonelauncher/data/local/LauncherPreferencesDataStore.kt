@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -21,7 +23,8 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
 )
 
 /**
- * Jetpack Preferences DataStore backing launcher customization settings and launch stats.
+ * Jetpack Preferences DataStore backing launcher customization settings, launch stats,
+ * At a Glance weather cache, and Hydration tracker state.
  */
 class LauncherPreferencesDataStore(context: Context) {
 
@@ -52,6 +55,7 @@ class LauncherPreferencesDataStore(context: Context) {
             dockBackgroundOpacity = (prefs[KEY_DOCK_BACKGROUND_OPACITY] ?: DEFAULT_DOCK_OPACITY)
                 .coerceIn(MIN_OPACITY, MAX_OPACITY),
             searchPillShortcut = SearchPillShortcut.fromStorageValue(prefs[KEY_SEARCH_PILL_SHORTCUT]),
+            searchBarProvider = SearchBarProvider.fromStorageValue(prefs[KEY_SEARCH_BAR_PROVIDER]),
             showAtAGlance = prefs[KEY_SHOW_AT_A_GLANCE] ?: true,
             hideHomeAppLabels = prefs[KEY_HIDE_HOME_APP_LABELS] ?: false,
             homeGridColumns = prefs[KEY_HOME_GRID_COLUMNS] ?: 4,
@@ -64,7 +68,54 @@ class LauncherPreferencesDataStore(context: Context) {
             folderBlurEnabled = prefs[KEY_FOLDER_BLUR_ENABLED] ?: true,
             defaultCoverModeHint = prefs[KEY_DEFAULT_COVER_MODE_HINT] ?: false,
             hapticFeedbackEnabled = prefs[KEY_HAPTIC_FEEDBACK_ENABLED] ?: true,
-            statusBarIconTint = prefs[KEY_STATUS_BAR_ICON_TINT] ?: "Auto"
+            statusBarIconTint = prefs[KEY_STATUS_BAR_ICON_TINT] ?: "Auto",
+            swipeDownGesture = SwipeDownGesture.fromStorageValue(prefs[KEY_SWIPE_DOWN_GESTURE]),
+            doubleTapGesture = DoubleTapGesture.fromStorageValue(prefs[KEY_DOUBLE_TAP_GESTURE]),
+            glanceWeatherEnabled = prefs[KEY_GLANCE_WEATHER_ENABLED] ?: true,
+            glanceTempUnitFahrenheit = prefs[KEY_GLANCE_TEMP_UNIT_F] ?: false,
+            atAGlanceTextTone = AtAGlanceTextTone.fromStorageValue(prefs[KEY_AT_A_GLANCE_TEXT_TONE]),
+            greetingEnabled = prefs[KEY_GREETING_ENABLED] ?: true,
+            greetingUserName = prefs[KEY_GREETING_USER_NAME] ?: "",
+            greetingAsDefaultFirst = prefs[KEY_GREETING_AS_DEFAULT_FIRST] ?: false,
+            weatherManualCity = prefs[KEY_WEATHER_MANUAL_CITY] ?: "",
+            weatherLat = prefs[KEY_WEATHER_LAT] ?: 0.0,
+            weatherLon = prefs[KEY_WEATHER_LON] ?: 0.0,
+            weatherHasCoords = prefs[KEY_WEATHER_HAS_COORDS] ?: false,
+            weatherCachedTempC = prefs[KEY_WEATHER_CACHED_TEMP_C] ?: Double.NaN,
+            weatherCachedHighC = prefs[KEY_WEATHER_CACHED_HIGH_C] ?: Double.NaN,
+            weatherCachedLowC = prefs[KEY_WEATHER_CACHED_LOW_C] ?: Double.NaN,
+            weatherCachedCode = prefs[KEY_WEATHER_CACHED_CODE] ?: -1,
+            weatherCachedIsDay = prefs[KEY_WEATHER_CACHED_IS_DAY] ?: true,
+            weatherCachedCity = prefs[KEY_WEATHER_CACHED_CITY] ?: "",
+            weatherLastUpdatedMillis = prefs[KEY_WEATHER_LAST_UPDATED_MS] ?: 0L,
+            glanceMusicEnabled = prefs[KEY_GLANCE_MUSIC_ENABLED] ?: true,
+            glanceDeliveryEnabled = prefs[KEY_GLANCE_DELIVERY_ENABLED] ?: true,
+            deliverySwiggyEnabled = prefs[KEY_DELIVERY_SWIGGY_ENABLED] ?: true,
+            deliveryZomatoEnabled = prefs[KEY_DELIVERY_ZOMATO_ENABLED] ?: true,
+            deliveryBlinkitEnabled = prefs[KEY_DELIVERY_BLINKIT_ENABLED] ?: true,
+            deliveryZeptoEnabled = prefs[KEY_DELIVERY_ZEPTO_ENABLED] ?: true,
+            deliveryUberEnabled = prefs[KEY_DELIVERY_UBER_ENABLED] ?: true,
+            glanceMapsEnabled = prefs[KEY_GLANCE_MAPS_ENABLED] ?: true,
+            glanceTorchEnabled = prefs[KEY_GLANCE_TORCH_ENABLED] ?: true,
+            glanceCalendarEnabled = prefs[KEY_GLANCE_CALENDAR_ENABLED] ?: true,
+            calendarLookaheadHours = prefs[KEY_CALENDAR_LOOKAHEAD_HOURS] ?: 2,
+            glanceAlarmEnabled = prefs[KEY_GLANCE_ALARM_ENABLED] ?: true,
+            alarmShowWindowHours = prefs[KEY_ALARM_SHOW_WINDOW_HOURS] ?: 24,
+            glanceBatteryEnabled = prefs[KEY_GLANCE_BATTERY_ENABLED] ?: true,
+            lowBatteryThreshold = (prefs[KEY_LOW_BATTERY_THRESHOLD] ?: 20).coerceIn(10, 30),
+            showChargingCard = prefs[KEY_SHOW_CHARGING_CARD] ?: true,
+            hydrationEnabled = prefs[KEY_HYDRATION_ENABLED] ?: true,
+            hydrationDailyGoalMl = (prefs[KEY_HYDRATION_DAILY_GOAL_ML] ?: 2500).coerceIn(1000, 4500),
+            hydrationGlassSizeMl = prefs[KEY_HYDRATION_GLASS_SIZE_ML] ?: 250,
+            hydrationIntervalMinutes = prefs[KEY_HYDRATION_INTERVAL_MIN] ?: 60,
+            hydrationStartHour = (prefs[KEY_HYDRATION_START_HOUR] ?: 8).coerceIn(0, 23),
+            hydrationEndHour = (prefs[KEY_HYDRATION_END_HOUR] ?: 22).coerceIn(0, 23),
+            hydrationAlwaysShowCard = prefs[KEY_HYDRATION_ALWAYS_SHOW] ?: true,
+            hydrationTodayConsumedMl = (prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] ?: 0).coerceAtLeast(0),
+            hydrationLastDrinkMillis = prefs[KEY_HYDRATION_LAST_DRINK_MS] ?: 0L,
+            hydrationAnchorMillis = prefs[KEY_HYDRATION_ANCHOR_MS] ?: 0L,
+            hydrationSnoozeUntilMillis = prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] ?: 0L,
+            hydrationLastResetDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
         )
     }
 
@@ -130,6 +181,10 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_SEARCH_PILL_SHORTCUT] = shortcut.storageValue }
     }
 
+    suspend fun setSearchBarProvider(provider: SearchBarProvider) {
+        dataStore.edit { it[KEY_SEARCH_BAR_PROVIDER] = provider.storageValue }
+    }
+
     suspend fun setShowAtAGlance(show: Boolean) {
         dataStore.edit { it[KEY_SHOW_AT_A_GLANCE] = show }
     }
@@ -172,6 +227,226 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setDefaultCoverModeHint(hint: Boolean) {
         dataStore.edit { it[KEY_DEFAULT_COVER_MODE_HINT] = hint }
+    }
+
+    // Gestures
+    suspend fun setSwipeDownGesture(gesture: SwipeDownGesture) {
+        dataStore.edit { it[KEY_SWIPE_DOWN_GESTURE] = gesture.storageValue }
+    }
+
+    suspend fun setDoubleTapGesture(gesture: DoubleTapGesture) {
+        dataStore.edit { it[KEY_DOUBLE_TAP_GESTURE] = gesture.storageValue }
+    }
+
+    // At a Glance & Weather
+    suspend fun setGlanceWeatherEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_WEATHER_ENABLED] = enabled }
+    }
+
+    suspend fun setGlanceTempUnitFahrenheit(useFahrenheit: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_TEMP_UNIT_F] = useFahrenheit }
+    }
+
+    suspend fun setAtAGlanceTextTone(tone: AtAGlanceTextTone) {
+        dataStore.edit { it[KEY_AT_A_GLANCE_TEXT_TONE] = tone.storageValue }
+    }
+
+    suspend fun setGreetingEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GREETING_ENABLED] = enabled }
+    }
+
+    suspend fun setGreetingUserName(name: String) {
+        dataStore.edit { it[KEY_GREETING_USER_NAME] = name.trim() }
+    }
+
+    suspend fun setGreetingAsDefaultFirst(asFirst: Boolean) {
+        dataStore.edit { it[KEY_GREETING_AS_DEFAULT_FIRST] = asFirst }
+    }
+
+    suspend fun saveWeatherManualLocation(city: String, lat: Double, lon: Double) {
+        dataStore.edit {
+            it[KEY_WEATHER_MANUAL_CITY] = city
+            it[KEY_WEATHER_LAT] = lat
+            it[KEY_WEATHER_LON] = lon
+            it[KEY_WEATHER_HAS_COORDS] = true
+        }
+    }
+
+    suspend fun clearWeatherManualCity() {
+        dataStore.edit {
+            it[KEY_WEATHER_MANUAL_CITY] = ""
+            it[KEY_WEATHER_HAS_COORDS] = false
+        }
+    }
+
+    suspend fun saveWeatherCache(
+        city: String,
+        lat: Double,
+        lon: Double,
+        tempC: Double,
+        highC: Double,
+        lowC: Double,
+        weatherCode: Int,
+        isDay: Boolean,
+        updatedMillis: Long
+    ) {
+        dataStore.edit {
+            it[KEY_WEATHER_CACHED_CITY] = city
+            it[KEY_WEATHER_LAT] = lat
+            it[KEY_WEATHER_LON] = lon
+            it[KEY_WEATHER_HAS_COORDS] = true
+            it[KEY_WEATHER_CACHED_TEMP_C] = tempC
+            it[KEY_WEATHER_CACHED_HIGH_C] = highC
+            it[KEY_WEATHER_CACHED_LOW_C] = lowC
+            it[KEY_WEATHER_CACHED_CODE] = weatherCode
+            it[KEY_WEATHER_CACHED_IS_DAY] = isDay
+            it[KEY_WEATHER_LAST_UPDATED_MS] = updatedMillis
+        }
+    }
+
+    suspend fun setGlanceMusicEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_MUSIC_ENABLED] = enabled }
+    }
+
+    suspend fun setGlanceDeliveryEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_DELIVERY_ENABLED] = enabled }
+    }
+
+    suspend fun setDeliverySwiggyEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELIVERY_SWIGGY_ENABLED] = enabled }
+    }
+
+    suspend fun setDeliveryZomatoEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELIVERY_ZOMATO_ENABLED] = enabled }
+    }
+
+    suspend fun setDeliveryBlinkitEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELIVERY_BLINKIT_ENABLED] = enabled }
+    }
+
+    suspend fun setDeliveryZeptoEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELIVERY_ZEPTO_ENABLED] = enabled }
+    }
+
+    suspend fun setDeliveryUberEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_DELIVERY_UBER_ENABLED] = enabled }
+    }
+
+    suspend fun setGlanceMapsEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_MAPS_ENABLED] = enabled }
+    }
+
+    suspend fun setGlanceTorchEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_TORCH_ENABLED] = enabled }
+    }
+
+    suspend fun setGlanceCalendarEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_CALENDAR_ENABLED] = enabled }
+    }
+
+    suspend fun setCalendarLookaheadHours(hours: Int) {
+        dataStore.edit { it[KEY_CALENDAR_LOOKAHEAD_HOURS] = hours }
+    }
+
+    suspend fun setGlanceAlarmEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_ALARM_ENABLED] = enabled }
+    }
+
+    suspend fun setAlarmShowWindowHours(hours: Int) {
+        dataStore.edit { it[KEY_ALARM_SHOW_WINDOW_HOURS] = hours }
+    }
+
+    suspend fun setGlanceBatteryEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_GLANCE_BATTERY_ENABLED] = enabled }
+    }
+
+    suspend fun setLowBatteryThreshold(percent: Int) {
+        dataStore.edit { it[KEY_LOW_BATTERY_THRESHOLD] = percent.coerceIn(10, 30) }
+    }
+
+    suspend fun setShowChargingCard(show: Boolean) {
+        dataStore.edit { it[KEY_SHOW_CHARGING_CARD] = show }
+    }
+
+    // Hydration
+    suspend fun setHydrationEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_HYDRATION_ENABLED] = enabled }
+    }
+
+    suspend fun setHydrationDailyGoalMl(goalMl: Int) {
+        dataStore.edit { it[KEY_HYDRATION_DAILY_GOAL_ML] = goalMl.coerceIn(1000, 4500) }
+    }
+
+    suspend fun setHydrationGlassSizeMl(sizeMl: Int) {
+        dataStore.edit { it[KEY_HYDRATION_GLASS_SIZE_ML] = sizeMl }
+    }
+
+    suspend fun setHydrationIntervalMinutes(minutes: Int) {
+        dataStore.edit { it[KEY_HYDRATION_INTERVAL_MIN] = minutes }
+    }
+
+    suspend fun setHydrationStartHour(hour: Int) {
+        dataStore.edit { it[KEY_HYDRATION_START_HOUR] = hour.coerceIn(0, 23) }
+    }
+
+    suspend fun setHydrationEndHour(hour: Int) {
+        dataStore.edit { it[KEY_HYDRATION_END_HOUR] = hour.coerceIn(0, 23) }
+    }
+
+    suspend fun setHydrationAlwaysShowCard(alwaysShow: Boolean) {
+        dataStore.edit { it[KEY_HYDRATION_ALWAYS_SHOW] = alwaysShow }
+    }
+
+    suspend fun logHydrationGlass(todayDate: String, nowMillis: Long) {
+        dataStore.edit { prefs ->
+            val storedDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
+            val glassSize = prefs[KEY_HYDRATION_GLASS_SIZE_ML] ?: 250
+            val baseConsumed = if (storedDate == todayDate) {
+                prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] ?: 0
+            } else {
+                0
+            }
+            prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = baseConsumed + glassSize
+            prefs[KEY_HYDRATION_LAST_DRINK_MS] = nowMillis
+            prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] = 0L
+            prefs[KEY_HYDRATION_LAST_RESET_DATE] = todayDate
+        }
+    }
+
+    suspend fun snoozeHydration(todayDate: String, snoozeUntilMillis: Long) {
+        dataStore.edit { prefs ->
+            val storedDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
+            if (storedDate != todayDate) {
+                prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = 0
+                prefs[KEY_HYDRATION_LAST_RESET_DATE] = todayDate
+            }
+            prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] = snoozeUntilMillis
+        }
+    }
+
+    suspend fun resetHydrationToday(todayDate: String, nowMillis: Long = System.currentTimeMillis()) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = 0
+            prefs[KEY_HYDRATION_LAST_DRINK_MS] = 0L
+            prefs[KEY_HYDRATION_ANCHOR_MS] = nowMillis
+            prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] = 0L
+            prefs[KEY_HYDRATION_LAST_RESET_DATE] = todayDate
+        }
+    }
+
+    suspend fun checkHydrationDateRollover(todayDate: String, nowMillis: Long = System.currentTimeMillis()) {
+        dataStore.edit { prefs ->
+            val storedDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
+            if (storedDate != todayDate) {
+                prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = 0
+                prefs[KEY_HYDRATION_LAST_DRINK_MS] = 0L
+                prefs[KEY_HYDRATION_ANCHOR_MS] = nowMillis
+                prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] = 0L
+                prefs[KEY_HYDRATION_LAST_RESET_DATE] = todayDate
+            } else if ((prefs[KEY_HYDRATION_ANCHOR_MS] ?: 0L) == 0L) {
+                prefs[KEY_HYDRATION_ANCHOR_MS] = nowMillis
+            }
+        }
     }
 
     suspend fun recordAppLaunch(
@@ -242,6 +517,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_SHOW_DOCK_BACKGROUND = booleanPreferencesKey("show_dock_background")
         private val KEY_DOCK_BACKGROUND_OPACITY = floatPreferencesKey("dock_background_opacity")
         private val KEY_SEARCH_PILL_SHORTCUT = stringPreferencesKey("search_pill_shortcut")
+        private val KEY_SEARCH_BAR_PROVIDER = stringPreferencesKey("search_bar_provider")
         private val KEY_SHOW_AT_A_GLANCE = booleanPreferencesKey("show_at_a_glance")
         private val KEY_HIDE_HOME_APP_LABELS = booleanPreferencesKey("hide_home_app_labels")
         private val KEY_HOME_GRID_COLUMNS = intPreferencesKey("home_grid_columns")
@@ -256,6 +532,59 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
         private val KEY_STATUS_BAR_ICON_TINT = stringPreferencesKey("status_bar_icon_tint")
         private val KEY_LAUNCH_STATS_JSON = stringPreferencesKey("app_launch_stats_json")
+
+        // Gestures
+        private val KEY_SWIPE_DOWN_GESTURE = stringPreferencesKey("swipe_down_gesture")
+        private val KEY_DOUBLE_TAP_GESTURE = stringPreferencesKey("double_tap_gesture")
+
+        // Glance & Weather
+        private val KEY_GLANCE_WEATHER_ENABLED = booleanPreferencesKey("glance_weather_enabled")
+        private val KEY_GLANCE_TEMP_UNIT_F = booleanPreferencesKey("glance_temp_unit_f")
+        private val KEY_AT_A_GLANCE_TEXT_TONE = stringPreferencesKey("at_a_glance_text_tone")
+        private val KEY_GREETING_ENABLED = booleanPreferencesKey("greeting_enabled")
+        private val KEY_GREETING_USER_NAME = stringPreferencesKey("greeting_user_name")
+        private val KEY_GREETING_AS_DEFAULT_FIRST = booleanPreferencesKey("greeting_as_default_first")
+        private val KEY_WEATHER_MANUAL_CITY = stringPreferencesKey("weather_manual_city")
+        private val KEY_WEATHER_LAT = doublePreferencesKey("weather_lat")
+        private val KEY_WEATHER_LON = doublePreferencesKey("weather_lon")
+        private val KEY_WEATHER_HAS_COORDS = booleanPreferencesKey("weather_has_coords")
+        private val KEY_WEATHER_CACHED_TEMP_C = doublePreferencesKey("weather_cached_temp_c")
+        private val KEY_WEATHER_CACHED_HIGH_C = doublePreferencesKey("weather_cached_high_c")
+        private val KEY_WEATHER_CACHED_LOW_C = doublePreferencesKey("weather_cached_low_c")
+        private val KEY_WEATHER_CACHED_CODE = intPreferencesKey("weather_cached_code")
+        private val KEY_WEATHER_CACHED_IS_DAY = booleanPreferencesKey("weather_cached_is_day")
+        private val KEY_WEATHER_CACHED_CITY = stringPreferencesKey("weather_cached_city")
+        private val KEY_WEATHER_LAST_UPDATED_MS = longPreferencesKey("weather_last_updated_ms")
+        private val KEY_GLANCE_MUSIC_ENABLED = booleanPreferencesKey("glance_music_enabled")
+        private val KEY_GLANCE_DELIVERY_ENABLED = booleanPreferencesKey("glance_delivery_enabled")
+        private val KEY_DELIVERY_SWIGGY_ENABLED = booleanPreferencesKey("delivery_swiggy_enabled")
+        private val KEY_DELIVERY_ZOMATO_ENABLED = booleanPreferencesKey("delivery_zomato_enabled")
+        private val KEY_DELIVERY_BLINKIT_ENABLED = booleanPreferencesKey("delivery_blinkit_enabled")
+        private val KEY_DELIVERY_ZEPTO_ENABLED = booleanPreferencesKey("delivery_zepto_enabled")
+        private val KEY_DELIVERY_UBER_ENABLED = booleanPreferencesKey("delivery_uber_enabled")
+        private val KEY_GLANCE_MAPS_ENABLED = booleanPreferencesKey("glance_maps_enabled")
+        private val KEY_GLANCE_TORCH_ENABLED = booleanPreferencesKey("glance_torch_enabled")
+        private val KEY_GLANCE_CALENDAR_ENABLED = booleanPreferencesKey("glance_calendar_enabled")
+        private val KEY_CALENDAR_LOOKAHEAD_HOURS = intPreferencesKey("calendar_lookahead_hours")
+        private val KEY_GLANCE_ALARM_ENABLED = booleanPreferencesKey("glance_alarm_enabled")
+        private val KEY_ALARM_SHOW_WINDOW_HOURS = intPreferencesKey("alarm_show_window_hours")
+        private val KEY_GLANCE_BATTERY_ENABLED = booleanPreferencesKey("glance_battery_enabled")
+        private val KEY_LOW_BATTERY_THRESHOLD = intPreferencesKey("low_battery_threshold")
+        private val KEY_SHOW_CHARGING_CARD = booleanPreferencesKey("show_charging_card")
+
+        // Hydration
+        private val KEY_HYDRATION_ENABLED = booleanPreferencesKey("hydration_enabled")
+        private val KEY_HYDRATION_DAILY_GOAL_ML = intPreferencesKey("hydration_daily_goal_ml")
+        private val KEY_HYDRATION_GLASS_SIZE_ML = intPreferencesKey("hydration_glass_size_ml")
+        private val KEY_HYDRATION_INTERVAL_MIN = intPreferencesKey("hydration_interval_min")
+        private val KEY_HYDRATION_START_HOUR = intPreferencesKey("hydration_start_hour")
+        private val KEY_HYDRATION_END_HOUR = intPreferencesKey("hydration_end_hour")
+        private val KEY_HYDRATION_ALWAYS_SHOW = booleanPreferencesKey("hydration_always_show")
+        private val KEY_HYDRATION_TODAY_CONSUMED_ML = intPreferencesKey("hydration_today_consumed_ml")
+        private val KEY_HYDRATION_LAST_DRINK_MS = longPreferencesKey("hydration_last_drink_ms")
+        private val KEY_HYDRATION_ANCHOR_MS = longPreferencesKey("hydration_anchor_ms")
+        private val KEY_HYDRATION_SNOOZE_UNTIL_MS = longPreferencesKey("hydration_snooze_until_ms")
+        private val KEY_HYDRATION_LAST_RESET_DATE = stringPreferencesKey("hydration_last_reset_date")
 
         private const val FIELD_COUNT = "c"
         private const val FIELD_LAST_LAUNCHED = "t"

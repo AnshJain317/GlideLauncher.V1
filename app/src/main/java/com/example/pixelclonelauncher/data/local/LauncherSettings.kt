@@ -3,6 +3,63 @@ package com.example.pixelclonelauncher.data.local
 import androidx.compose.runtime.Immutable
 
 /**
+ * Available search providers for the bottom Dock Search Pill.
+ */
+enum class SearchBarProvider(val storageValue: String, val displayName: String) {
+    GOOGLE("google", "Google"),
+    DUCKDUCKGO("duckduckgo", "DuckDuckGo"),
+    BRAVE("brave", "Brave"),
+    LOCAL_APP_SEARCH("local_app_search", "Local App Search");
+
+    companion object {
+        fun fromStorageValue(value: String?): SearchBarProvider =
+            entries.firstOrNull { it.storageValue == value } ?: GOOGLE
+    }
+}
+
+/**
+ * Available actions for swiping down on the Home screen.
+ */
+enum class SwipeDownGesture(val storageValue: String, val displayName: String) {
+    EXPAND_NOTIFICATIONS("expand_notifications", "Expand notifications"),
+    OPEN_APP_SEARCH("open_app_search", "Open app search"),
+    NONE("none", "None");
+
+    companion object {
+        fun fromStorageValue(value: String?): SwipeDownGesture =
+            entries.firstOrNull { it.storageValue == value } ?: EXPAND_NOTIFICATIONS
+    }
+}
+
+/**
+ * Text contrast tone for the borderless At a Glance Smartspace over the wallpaper.
+ */
+enum class AtAGlanceTextTone(val storageValue: String, val displayName: String) {
+    AUTO("auto", "Auto"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark");
+
+    companion object {
+        fun fromStorageValue(value: String?): AtAGlanceTextTone =
+            entries.firstOrNull { it.storageValue == value } ?: AUTO
+    }
+}
+
+/**
+ * Available actions for double-tapping empty Home workspace space.
+ */
+enum class DoubleTapGesture(val storageValue: String, val displayName: String) {
+    LOCK_SCREEN("lock_screen", "Lock screen"),
+    OPEN_APP_SEARCH("open_app_search", "Open app search"),
+    NONE("none", "None");
+
+    companion object {
+        fun fromStorageValue(value: String?): DoubleTapGesture =
+            entries.firstOrNull { it.storageValue == value } ?: LOCK_SCREEN
+    }
+}
+
+/**
  * User-configurable launcher preferences backed by Jetpack Preferences DataStore.
  */
 @Immutable
@@ -21,6 +78,7 @@ data class LauncherSettings(
     val showDockBackground: Boolean = false,
     val dockBackgroundOpacity: Float = LauncherPreferencesDataStore.DEFAULT_DOCK_OPACITY,
     val searchPillShortcut: SearchPillShortcut = SearchPillShortcut.GEMINI_LIVE,
+    val searchBarProvider: SearchBarProvider = SearchBarProvider.GOOGLE,
     // General
     val hapticFeedbackEnabled: Boolean = true,
     val statusBarIconTint: String = "Auto",
@@ -35,7 +93,57 @@ data class LauncherSettings(
     val folderShape: String = "Circle",
     val folderInnerGrid: String = "3x3",
     val folderBlurEnabled: Boolean = true,
-    val defaultCoverModeHint: Boolean = false
+    val defaultCoverModeHint: Boolean = false,
+    // Home Gestures (M3)
+    val swipeDownGesture: SwipeDownGesture = SwipeDownGesture.EXPAND_NOTIFICATIONS,
+    val doubleTapGesture: DoubleTapGesture = DoubleTapGesture.LOCK_SCREEN,
+    // At a Glance Cards (M3)
+    val glanceWeatherEnabled: Boolean = true,
+    val glanceTempUnitFahrenheit: Boolean = false,
+    val atAGlanceTextTone: AtAGlanceTextTone = AtAGlanceTextTone.AUTO,
+    val greetingEnabled: Boolean = true,
+    val greetingUserName: String = "",
+    val greetingAsDefaultFirst: Boolean = false,
+    val weatherManualCity: String = "",
+    val weatherLat: Double = 0.0,
+    val weatherLon: Double = 0.0,
+    val weatherHasCoords: Boolean = false,
+    val weatherCachedTempC: Double = Double.NaN,
+    val weatherCachedHighC: Double = Double.NaN,
+    val weatherCachedLowC: Double = Double.NaN,
+    val weatherCachedCode: Int = -1,
+    val weatherCachedIsDay: Boolean = true,
+    val weatherCachedCity: String = "",
+    val weatherLastUpdatedMillis: Long = 0L,
+    val glanceMusicEnabled: Boolean = true,
+    val glanceDeliveryEnabled: Boolean = true,
+    val deliverySwiggyEnabled: Boolean = true,
+    val deliveryZomatoEnabled: Boolean = true,
+    val deliveryBlinkitEnabled: Boolean = true,
+    val deliveryZeptoEnabled: Boolean = true,
+    val deliveryUberEnabled: Boolean = true,
+    val glanceMapsEnabled: Boolean = true,
+    val glanceTorchEnabled: Boolean = true,
+    val glanceCalendarEnabled: Boolean = true,
+    val calendarLookaheadHours: Int = 2,
+    val glanceAlarmEnabled: Boolean = true,
+    val alarmShowWindowHours: Int = 24,
+    val glanceBatteryEnabled: Boolean = true,
+    val lowBatteryThreshold: Int = 20,
+    val showChargingCard: Boolean = true,
+    // Hydration Tracker (M3)
+    val hydrationEnabled: Boolean = true,
+    val hydrationDailyGoalMl: Int = 2500,
+    val hydrationGlassSizeMl: Int = 250,
+    val hydrationIntervalMinutes: Int = 60,
+    val hydrationStartHour: Int = 8,
+    val hydrationEndHour: Int = 22,
+    val hydrationAlwaysShowCard: Boolean = true,
+    val hydrationTodayConsumedMl: Int = 0,
+    val hydrationLastDrinkMillis: Long = 0L,
+    val hydrationAnchorMillis: Long = 0L,
+    val hydrationSnoozeUntilMillis: Long = 0L,
+    val hydrationLastResetDate: String = ""
 )
 
 /**

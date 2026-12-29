@@ -1,10 +1,14 @@
 package com.example.pixelclonelauncher
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
@@ -46,14 +50,21 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,11 +96,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService
+import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.local.SwipeDownGesture
+import com.example.pixelclonelauncher.service.LauncherAccessibilityService
 import com.example.pixelclonelauncher.ui.LauncherViewModel
 import com.example.pixelclonelauncher.ui.components.AppIconTile
 import com.example.pixelclonelauncher.ui.drawer.AppDrawerSheet
@@ -109,6 +128,7 @@ import com.example.pixelclonelauncher.ui.home.PinnedShortcutHelper
 import com.example.pixelclonelauncher.ui.home.SearchIntents
 import com.example.pixelclonelauncher.ui.home.WidgetPickerTarget
 import com.example.pixelclonelauncher.ui.home.rememberLauncherDragController
+import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
 import com.example.pixelclonelauncher.ui.settings.SettingsScreen
 import com.example.pixelclonelauncher.ui.theme.PixelCloneLauncherTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -220,11 +240,13 @@ private fun LauncherRoot(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val homeRevealEvent by viewModel.homeRevealEvent.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isDarkTheme = isSystemInDarkTheme()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val dragController = rememberLauncherDragController()
     val drawerProgress = remember { Animatable(0f) }
@@ -233,7 +255,65 @@ private fun LauncherRoot(
     var focusSearchOnOpen by remember { mutableStateOf(false) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showLockAccessibilityDialog by remember { mutableStateOf(false) }
     var widgetPickerTarget by remember { mutableStateOf<WidgetPickerTarget?>(null) }
+
+    // Milestone 3: Start/stop lifecycle-aware At a Glance monitors cleanly
+    val latestSettings by rememberUpdatedState(uiState.settings)
+    DisposableEffect(lifecycleOwner) {
+        viewModel.torchMonitor.start()
+        viewModel.batteryMonitor.start()
+        viewModel.alarmMonitor.start(latestSettings.alarmShowWindowHours)
+        viewModel.calendarMonitor.start {
+            viewModel.refreshCalendarNow()
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.alarmMonitor.refresh(latestSettings.alarmShowWindowHours)
+                viewModel.batteryMonitor.refreshChargeTime()
+                viewModel.calendarMonitor.start { viewModel.refreshCalendarNow() }
+                LauncherNotificationListenerService.requestRebindIfEnabled(context)
+                scope.launch {
+                    viewModel.hydrationManager.checkDateRollover()
+                    viewModel.calendarMonitor.refreshNextEvent(latestSettings.calendarLookaheadHours)
+                    viewModel.weatherRepository.refreshWeatherIfNeeded(latestSettings, force = false)
+                }
+            }
+        }
+        scope.launch { viewModel.hydrationManager.checkDateRollover() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.torchMonitor.stop()
+            viewModel.batteryMonitor.stop()
+            viewModel.alarmMonitor.stop()
+            viewModel.calendarMonitor.stop()
+        }
+    }
+
+    // Hydrate cached weather snapshot and fetch if stale whenever weather settings change
+    LaunchedEffect(
+        uiState.settings.glanceWeatherEnabled,
+        uiState.settings.weatherManualCity,
+        uiState.settings.weatherLastUpdatedMillis
+    ) {
+        viewModel.weatherRepository.hydrateFromSettings(uiState.settings)
+        viewModel.weatherRepository.refreshWeatherIfNeeded(uiState.settings, force = false)
+    }
+
+    LaunchedEffect(uiState.settings.calendarLookaheadHours, uiState.settings.glanceCalendarEnabled) {
+        if (uiState.settings.glanceCalendarEnabled) {
+            viewModel.calendarMonitor.refreshNextEvent(uiState.settings.calendarLookaheadHours)
+        }
+    }
+
+    LaunchedEffect(uiState.settings.alarmShowWindowHours, uiState.settings.glanceAlarmEnabled) {
+        if (uiState.settings.glanceAlarmEnabled) {
+            viewModel.alarmMonitor.refresh(uiState.settings.alarmShowWindowHours)
+        }
+    }
 
     val isDrawerVisible by remember {
         derivedStateOf { drawerProgress.value > 0.001f }
@@ -255,11 +335,39 @@ private fun LauncherRoot(
         derivedStateOf { drawerProgress.value > 0.25f }
     }
 
+    // Observe WallpaperManager colors so AUTO tone adapts cleanly on bright vs dark wallpapers.
+    var wallpaperSupportsDarkText by remember { mutableStateOf(false) }
+    DisposableEffect(context) {
+        val wm = WallpaperManager.getInstance(context)
+        fun readSupport(): Boolean = runCatching {
+            val colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            colors != null && (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+        }.getOrDefault(false)
+
+        wallpaperSupportsDarkText = readSupport()
+        val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
+            if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
+                wallpaperSupportsDarkText = colors != null &&
+                    (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+            }
+        }
+        runCatching { wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper())) }
+        onDispose { runCatching { wm.removeOnColorsChangedListener(listener) } }
+    }
+
+    val useDarkAtAGlanceText = when (uiState.settings.atAGlanceTextTone) {
+        AtAGlanceTextTone.AUTO -> wallpaperSupportsDarkText
+        AtAGlanceTextTone.LIGHT -> false
+        AtAGlanceTextTone.DARK -> true
+    }
+
     // Light App Drawer uses dark status bar icons; Dark App Drawer uses crisp white icons.
+    // On Home, adapt status bar icons from the resolved At a Glance wallpaper tone when Auto.
     LaunchedEffect(
         showSettings,
         isDarkTheme,
         uiState.settings.statusBarIconTint,
+        useDarkAtAGlanceText,
         isDrawerCoveringStatusBar
     ) {
         val useLightIcons = when {
@@ -267,7 +375,7 @@ private fun LauncherRoot(
             showSettings -> isDarkTheme
             uiState.settings.statusBarIconTint == "Light" -> true
             uiState.settings.statusBarIconTint == "Dark" -> false
-            else -> true // Auto: crisp white icons over live wallpaper & subtle top scrim
+            else -> !useDarkAtAGlanceText
         }
         onSystemBarAppearanceChange(useLightIcons)
     }
@@ -539,9 +647,42 @@ private fun LauncherRoot(
             dragController.openFolderId == null &&
             dragController.customizeItem == null
 
+        val swipeDownThresholdPx = with(density) { 72.dp.toPx() }
+        var downwardDragAccumPx by remember { mutableFloatStateOf(0f) }
+
+        val performSwipeDownGesture: () -> Unit = {
+            when (latestSettings.swipeDownGesture) {
+                SwipeDownGesture.EXPAND_NOTIFICATIONS -> {
+                    val expanded = LauncherAccessibilityService.performExpandNotifications() ||
+                        SearchIntents.tryExpandNotificationsViaStatusBar(context)
+                    if (!expanded) {
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(
+                                message = "Enable Accessibility Service to expand notifications",
+                                actionLabel = "Enable",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }
+                        }
+                    }
+                }
+                SwipeDownGesture.OPEN_APP_SEARCH -> openDrawer(requestSearchFocus = true)
+                SwipeDownGesture.NONE -> Unit
+            }
+        }
+
         val homeDragState = rememberDraggableState { deltaY ->
-            if (homeDragEnabled && (deltaY < 0f || drawerProgress.value > 0f)) {
+            if (!homeDragEnabled) return@rememberDraggableState
+            if (deltaY < 0f || drawerProgress.value > 0f) {
+                downwardDragAccumPx = 0f
                 handleDragDelta(deltaY)
+            } else if (deltaY > 0f && drawerProgress.value == 0f) {
+                downwardDragAccumPx += deltaY
             }
         }
 
@@ -682,7 +823,16 @@ private fun LauncherRoot(
                     state = homeDragState,
                     onDragStopped = { velocityY ->
                         if (drawerProgress.value > 0f) {
+                            downwardDragAccumPx = 0f
                             handleDragStopped(velocityY)
+                        } else if (downwardDragAccumPx >= swipeDownThresholdPx &&
+                            homeDragEnabled &&
+                            latestSettings.swipeDownGesture != SwipeDownGesture.NONE
+                        ) {
+                            downwardDragAccumPx = 0f
+                            performSwipeDownGesture()
+                        } else {
+                            downwardDragAccumPx = 0f
                         }
                     }
                 )
@@ -696,7 +846,10 @@ private fun LauncherRoot(
                 showDockBackground = uiState.settings.showDockBackground,
                 dockBackgroundOpacity = uiState.settings.dockBackgroundOpacity,
                 showAtAGlance = uiState.settings.showAtAGlance,
+                useDarkAtAGlanceText = useDarkAtAGlanceText,
                 searchPillShortcut = uiState.settings.searchPillShortcut,
+                searchBarProvider = uiState.settings.searchBarProvider,
+                settings = uiState.settings,
                 dragController = dragController,
                 folderShape = uiState.settings.folderShape,
                 hideHomeAppLabels = uiState.settings.hideHomeAppLabels,
@@ -721,10 +874,28 @@ private fun LauncherRoot(
                     )
                 },
                 onAtAGlanceClick = { SearchIntents.openCalendar(context) },
+                onRefreshWeather = { viewModel.refreshWeather(force = true) },
+                onRefreshChargeTime = { viewModel.batteryMonitor.refreshChargeTime() },
+                onTurnOffTorch = { viewModel.turnOffTorchOrDemo() },
+                onAddHydrationGlass = { viewModel.logHydrationGlass() },
+                onSnoozeHydration15m = { viewModel.snoozeHydration15Min() },
                 onEmptySpaceLongPress = { showHomeMenu = true },
+                onEmptySpaceDoubleTap = {
+                    when (uiState.settings.doubleTapGesture) {
+                        DoubleTapGesture.LOCK_SCREEN -> {
+                            val locked = LauncherAccessibilityService.performLockScreen()
+                            if (!locked) {
+                                showLockAccessibilityDialog = true
+                            }
+                        }
+                        DoubleTapGesture.OPEN_APP_SEARCH -> openDrawer(requestSearchFocus = true)
+                        DoubleTapGesture.NONE -> Unit
+                    }
+                },
                 onSearchClick = {
                     SearchIntents.openSearch(
                         context = context,
+                        provider = uiState.settings.searchBarProvider,
                         fallbackOpenDrawerSearch = { openDrawer(requestSearchFocus = true) }
                     )
                 },
@@ -1037,6 +1208,9 @@ private fun LauncherRoot(
                     onSetShowDockBackground = viewModel::setShowDockBackground,
                     onSetDockBackgroundOpacity = viewModel::setDockBackgroundOpacity,
                     onSetSearchPillShortcut = viewModel::setSearchPillShortcut,
+                    onSetSearchBarProvider = viewModel::setSearchBarProvider,
+                    onSetSwipeDownGesture = viewModel::setSwipeDownGesture,
+                    onSetDoubleTapGesture = viewModel::setDoubleTapGesture,
                     onSetShowAtAGlance = viewModel::setShowAtAGlance,
                     onSetHideHomeLabels = viewModel::setHideHomeAppLabels,
                     onSetHomeGridColumns = viewModel::setHomeGridColumns,
@@ -1047,9 +1221,103 @@ private fun LauncherRoot(
                     onSetFolderInnerGrid = viewModel::setFolderInnerGrid,
                     onSetFolderBlurEnabled = viewModel::setFolderBlurEnabled,
                     onSetHapticFeedbackEnabled = viewModel::setHapticFeedbackEnabled,
-                    onSetStatusBarIconTint = viewModel::setStatusBarIconTint
+                    onSetStatusBarIconTint = viewModel::setStatusBarIconTint,
+                    glanceActions = remember(viewModel, context) {
+                        AtAGlanceSettingsActions(
+                            onSetShowAtAGlance = viewModel::setShowAtAGlance,
+                            onSetWeatherEnabled = viewModel::setGlanceWeatherEnabled,
+                            onSetTempUnitFahrenheit = viewModel::setGlanceTempUnitFahrenheit,
+                            onSetTextTone = viewModel::setAtAGlanceTextTone,
+                            onSetGreetingEnabled = viewModel::setGreetingEnabled,
+                            onSetGreetingUserName = viewModel::setGreetingUserName,
+                            onSetGreetingAsDefaultFirst = viewModel::setGreetingAsDefaultFirst,
+                            onRefreshWeather = { viewModel.refreshWeather(force = true) },
+                            onSaveManualCity = { city ->
+                                viewModel.saveManualCityAndFetch(city) { result ->
+                                    result.onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.message ?: "City not found",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }.onSuccess { w ->
+                                        Toast.makeText(
+                                            context,
+                                            "Updated weather for ${w.city}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onClearManualCity = viewModel::clearManualCityAndFetchAuto,
+                            onSetMusicEnabled = viewModel::setGlanceMusicEnabled,
+                            onSetDeliveryEnabled = viewModel::setGlanceDeliveryEnabled,
+                            onSetDeliverySwiggy = viewModel::setDeliverySwiggyEnabled,
+                            onSetDeliveryZomato = viewModel::setDeliveryZomatoEnabled,
+                            onSetDeliveryBlinkit = viewModel::setDeliveryBlinkitEnabled,
+                            onSetDeliveryZepto = viewModel::setDeliveryZeptoEnabled,
+                            onSetDeliveryUber = viewModel::setDeliveryUberEnabled,
+                            onSetMapsEnabled = viewModel::setGlanceMapsEnabled,
+                            onSetCalendarEnabled = viewModel::setGlanceCalendarEnabled,
+                            onSetCalendarLookahead = viewModel::setCalendarLookaheadHours,
+                            onRefreshCalendar = viewModel::refreshCalendarNow,
+                            onSetAlarmEnabled = viewModel::setGlanceAlarmEnabled,
+                            onSetAlarmWindow = viewModel::setAlarmShowWindowHours,
+                            onSetTorchEnabled = viewModel::setGlanceTorchEnabled,
+                            onSetBatteryEnabled = viewModel::setGlanceBatteryEnabled,
+                            onSetLowBatteryThreshold = viewModel::setLowBatteryThreshold,
+                            onSetShowChargingCard = viewModel::setShowChargingCard,
+                            onSetHydrationEnabled = viewModel::setHydrationEnabled,
+                            onSetHydrationDailyGoalMl = viewModel::setHydrationDailyGoalMl,
+                            onSetHydrationGlassSizeMl = viewModel::setHydrationGlassSizeMl,
+                            onSetHydrationIntervalMin = viewModel::setHydrationIntervalMinutes,
+                            onSetHydrationStartHour = viewModel::setHydrationStartHour,
+                            onSetHydrationEndHour = viewModel::setHydrationEndHour,
+                            onSetHydrationAlwaysShow = viewModel::setHydrationAlwaysShowCard,
+                            onLogHydrationGlass = viewModel::logHydrationGlass,
+                            onResetHydrationToday = viewModel::resetHydrationToday
+                        )
+                    }
                 )
             }
+
+            if (showLockAccessibilityDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLockAccessibilityDialog = false },
+                    title = { Text("Enable Accessibility Service") },
+                    text = {
+                        Text(
+                            "To lock the screen on double-tap without root, enable PixelCloneLauncher Gestures in Accessibility settings. It cannot read screen content."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showLockAccessibilityDialog = false
+                                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }
+                        ) {
+                            Text("Open Accessibility Settings")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showLockAccessibilityDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(95f)
+                    .padding(bottom = 84.dp)
+            )
 
             // 8a. Top "Remove" Pill — LAST child inside root Box (never clipped!)
             val showRemovePill = dragController.isDragging &&

@@ -9,6 +9,7 @@ import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.core.net.toUri
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 
 /**
@@ -46,16 +47,63 @@ object SearchIntents {
         }
     }
 
-    fun openSearch(context: Context, fallbackOpenDrawerSearch: () -> Unit) {
-        val webSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openSearch(
+        context: Context,
+        provider: SearchBarProvider = SearchBarProvider.GOOGLE,
+        fallbackOpenDrawerSearch: () -> Unit
+    ) {
+        when (provider) {
+            SearchBarProvider.GOOGLE -> {
+                val webSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val assist = Intent(Intent.ACTION_ASSIST).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (!tryStart(context, webSearch) && !tryStart(context, assist)) {
+                    fallbackOpenDrawerSearch()
+                }
+            }
+
+            SearchBarProvider.DUCKDUCKGO -> {
+                val ddgApp = context.packageManager.getLaunchIntentForPackage("com.duckduckgo.mobile.android")
+                    ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                if (ddgApp == null || !tryStart(context, ddgApp)) {
+                    if (!openUrl(context, "https://duckduckgo.com/")) {
+                        fallbackOpenDrawerSearch()
+                    }
+                }
+            }
+
+            SearchBarProvider.BRAVE -> {
+                val braveApp = context.packageManager.getLaunchIntentForPackage("com.brave.browser")
+                    ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                if (braveApp == null || !tryStart(context, braveApp)) {
+                    if (!openUrl(context, "https://search.brave.com/")) {
+                        fallbackOpenDrawerSearch()
+                    }
+                }
+            }
+
+            SearchBarProvider.LOCAL_APP_SEARCH -> {
+                fallbackOpenDrawerSearch()
+            }
         }
-        val assist = Intent(Intent.ACTION_ASSIST).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (!tryStart(context, webSearch) && !tryStart(context, assist)) {
-            fallbackOpenDrawerSearch()
-        }
+    }
+
+    /**
+     * Attempts to expand the notification shade via StatusBarManager fallback (works on some OEMs
+     * with EXPAND_STATUS_BAR permission). Returns true if the call succeeded without exception.
+     */
+    @Suppress("PrivateApi")
+    fun tryExpandNotificationsViaStatusBar(context: Context): Boolean {
+        return runCatching {
+            val service = context.getSystemService("statusbar") ?: return false
+            val clazz = Class.forName("android.app.StatusBarManager")
+            val method = clazz.getMethod("expandNotificationsPanel")
+            method.invoke(service)
+            true
+        }.getOrDefault(false)
     }
 
     fun openVoiceSearch(context: Context) {
