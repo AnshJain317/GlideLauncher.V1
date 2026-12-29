@@ -686,7 +686,7 @@ class LauncherBackupManager(
 
         fun suggestedFileName(nowMillis: Long = System.currentTimeMillis()): String {
             val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
-            return "pixelclone-backup-$dateTag.json"
+            return "glide_launcher_backup_$dateTag.json"
         }
 
         fun formatTimestamp(timestampMillis: Long): String {

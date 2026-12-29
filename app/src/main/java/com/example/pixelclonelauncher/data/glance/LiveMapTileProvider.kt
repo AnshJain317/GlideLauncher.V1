@@ -94,7 +94,7 @@ object LiveMapTileProvider {
                     requestMethod = "GET"
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
-                    setRequestProperty("User-Agent", "PixelCloneLauncher/1.0")
+                    setRequestProperty("User-Agent", "GlideLauncher/1.0.0")
                 }
                 try {
                     if (conn.responseCode in 200..299) {

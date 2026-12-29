@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">PixelCloneLauncher</string>
+    <string name="app_name">Glide Launcher</string>
     <string name="search_apps_hint">Search apps &amp; more</string>
     <string name="search_pill_cd">Search</string>
     <string name="voice_search_cd">Voice search</string>
@@ -26,10 +26,9 @@
     <string name="settings_search_hint">Search settings</string>
     <string name="settings_back_cd">Back</string>
     <string name="settings_no_results">No settings match \"%1$s\"</string>
-    <string name="coming_next_milestone">Coming in next milestone</string>
 
     <!-- Services -->
-    <string name="notification_listener_label">PixelCloneLauncher At a Glance</string>
-    <string name="accessibility_service_label">PixelCloneLauncher Gestures</string>
+    <string name="notification_listener_label">Glide Launcher At a Glance</string>
+    <string name="accessibility_service_label">Glide Launcher Gestures</string>
     <string name="accessibility_service_description">Allows double-tap to lock the screen and swipe down to expand notifications from your Home screen. Cannot read screen content.</string>
 </resources>
