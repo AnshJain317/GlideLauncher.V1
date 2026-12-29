@@ -4,7 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 enum class ItemType {
-    APP, FOLDER
+    APP, FOLDER, SHORTCUT, WIDGET
 }
 
 enum class ContainerType {
@@ -30,5 +30,11 @@ data class WorkspaceItemEntity(
     // For FOLDER type
     val folderId: String? = null,
     val folderName: String? = null,
-    val isCoverMode: Boolean = false
+    val isCoverMode: Boolean = false,
+
+    // For WIDGET type
+    val appWidgetId: Int = -1,
+    val spanX: Int = 1,
+    val spanY: Int = 1,
+    val widgetProviderClass: String? = null
 )

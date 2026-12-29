@@ -30,6 +30,10 @@ class HydrationManager(
         preferencesDataStore.snoozeHydration(todayKey(), snoozeUntil)
     }
 
+    suspend fun undoGlass() {
+        preferencesDataStore.undoHydrationGlass(todayKey())
+    }
+
     suspend fun resetToday() {
         preferencesDataStore.resetHydrationToday(todayKey())
     }

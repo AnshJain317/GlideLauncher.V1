@@ -67,6 +67,8 @@ class LauncherPreferencesDataStore(context: Context) {
             folderInnerGrid = prefs[KEY_FOLDER_INNER_GRID] ?: "3x3",
             folderBlurEnabled = prefs[KEY_FOLDER_BLUR_ENABLED] ?: true,
             defaultCoverModeHint = prefs[KEY_DEFAULT_COVER_MODE_HINT] ?: false,
+            widgetCornerRadiusDp = (prefs[KEY_WIDGET_CORNER_RADIUS_DP] ?: 20).coerceIn(0, 40),
+            widgetPaddingDp = (prefs[KEY_WIDGET_PADDING_DP] ?: 4).coerceIn(0, 12),
             hapticFeedbackEnabled = prefs[KEY_HAPTIC_FEEDBACK_ENABLED] ?: true,
             statusBarIconTint = prefs[KEY_STATUS_BAR_ICON_TINT] ?: "Auto",
             swipeDownGesture = SwipeDownGesture.fromStorageValue(prefs[KEY_SWIPE_DOWN_GESTURE]),
@@ -227,6 +229,15 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setDefaultCoverModeHint(hint: Boolean) {
         dataStore.edit { it[KEY_DEFAULT_COVER_MODE_HINT] = hint }
+    }
+
+    // Widgets
+    suspend fun setWidgetCornerRadiusDp(radiusDp: Int) {
+        dataStore.edit { it[KEY_WIDGET_CORNER_RADIUS_DP] = radiusDp.coerceIn(0, 40) }
+    }
+
+    suspend fun setWidgetPaddingDp(paddingDp: Int) {
+        dataStore.edit { it[KEY_WIDGET_PADDING_DP] = paddingDp.coerceIn(0, 12) }
     }
 
     // Gestures
@@ -424,6 +435,20 @@ class LauncherPreferencesDataStore(context: Context) {
         }
     }
 
+    suspend fun undoHydrationGlass(todayDate: String) {
+        dataStore.edit { prefs ->
+            val storedDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: ""
+            val glassSize = prefs[KEY_HYDRATION_GLASS_SIZE_ML] ?: 250
+            val current = if (storedDate == todayDate) {
+                prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] ?: 0
+            } else {
+                0
+            }
+            prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = (current - glassSize).coerceAtLeast(0)
+            prefs[KEY_HYDRATION_LAST_RESET_DATE] = todayDate
+        }
+    }
+
     suspend fun resetHydrationToday(todayDate: String, nowMillis: Long = System.currentTimeMillis()) {
         dataStore.edit { prefs ->
             prefs[KEY_HYDRATION_TODAY_CONSUMED_ML] = 0
@@ -529,6 +554,8 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_FOLDER_INNER_GRID = stringPreferencesKey("folder_inner_grid")
         private val KEY_FOLDER_BLUR_ENABLED = booleanPreferencesKey("folder_blur_enabled")
         private val KEY_DEFAULT_COVER_MODE_HINT = booleanPreferencesKey("default_cover_mode_hint")
+        private val KEY_WIDGET_CORNER_RADIUS_DP = intPreferencesKey("widget_corner_radius_dp")
+        private val KEY_WIDGET_PADDING_DP = intPreferencesKey("widget_padding_dp")
         private val KEY_HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
         private val KEY_STATUS_BAR_ICON_TINT = stringPreferencesKey("status_bar_icon_tint")
         private val KEY_LAUNCH_STATS_JSON = stringPreferencesKey("app_launch_stats_json")

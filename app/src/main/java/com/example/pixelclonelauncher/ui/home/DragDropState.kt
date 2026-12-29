@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,29 @@ data class LongPressContext(
 }
 
 /**
+ * Snapshot of the currently long-pressed placed widget and its anchor bounds.
+ */
+@Immutable
+data class WidgetActionContext(
+    val item: WorkspaceItemEntity,
+    val anchorBoundsRoot: Rect = Rect.Zero
+)
+
+/**
+ * Active drag-to-move state for a placed workspace widget.
+ */
+@Immutable
+data class ActiveWidgetMove(
+    val item: WorkspaceItemEntity,
+    val pointerRoot: Offset = Offset.Zero,
+    val targetPage: Int = item.pageIndex,
+    val targetCol: Int = item.cellX,
+    val targetRow: Int = item.cellY,
+    val isValidTarget: Boolean = true,
+    val isOverRemove: Boolean = false
+)
+
+/**
  * Result of hit-testing a registered source tile in root coordinates.
  */
 @Immutable
@@ -125,8 +149,16 @@ class LauncherDragController {
     var customizeItem by mutableStateOf<WorkspaceItemEntity?>(null)
     var openFolderId by mutableStateOf<Int?>(null)
 
+    // Milestone 4A: Widget action menu, resize mode, and move mode state
+    var widgetActionContext by mutableStateOf<WidgetActionContext?>(null)
+    var resizingWidgetId by mutableStateOf<Int?>(null)
+    var activeWidgetMove by mutableStateOf<ActiveWidgetMove?>(null)
+    var widgetCellWidthDp by mutableFloatStateOf(76f)
+    var widgetCellHeightDp by mutableFloatStateOf(92f)
+
     // Current HorizontalPager page & grid geometry
     var currentWorkspacePage by mutableIntStateOf(0)
+    var activeScrollTargetPage by mutableStateOf<Int?>(null)
     var dockSlotCount by mutableIntStateOf(5)
     var gridColumns by mutableIntStateOf(4)
     var gridRows by mutableIntStateOf(5)
@@ -157,6 +189,7 @@ class LauncherDragController {
     private val dockSlotBoundsRoot = mutableMapOf<Int, Rect>()
     private val pageGridBoundsRoot = mutableMapOf<Int, Rect>()
     private val pageOccupants = mutableMapOf<Int, Map<Pair<Int, Int>, Int>>()
+    private val pageWidgetIds = mutableMapOf<Int, Set<Int>>()
 
     fun registerItem(key: String, bounds: Rect, infoProvider: () -> DraggableItemInfo) {
         val resolvedBounds = if (bounds != Rect.Zero) bounds else (pendingBounds.remove(key) ?: Rect.Zero)
@@ -253,12 +286,49 @@ class LauncherDragController {
         pageGridBoundsRoot.remove(page)
     }
 
-    fun updatePageOccupants(page: Int, occupants: Map<Pair<Int, Int>, Int>) {
+    fun updatePageOccupants(
+        page: Int,
+        occupants: Map<Pair<Int, Int>, Int>,
+        widgetIds: Set<Int> = emptySet()
+    ) {
         pageOccupants[page] = occupants
+        pageWidgetIds[page] = widgetIds
     }
 
     fun clearPageOccupants(page: Int) {
         pageOccupants.remove(page)
+        pageWidgetIds.remove(page)
+    }
+
+    fun getPageGridBounds(page: Int): Rect? = pageGridBoundsRoot[page]
+
+    /**
+     * Computes the snapped `(col, row)` top-left anchor for moving a `[spanX × spanY]` widget
+     * so the pointer tracks the widget center naturally inside the grid.
+     */
+    fun computeWidgetDropCell(
+        pointRoot: Offset,
+        page: Int,
+        spanX: Int,
+        spanY: Int
+    ): Pair<Int, Int>? {
+        val gridBounds = pageGridBoundsRoot[page] ?: return null
+        if (gridBounds.width <= 0f || gridBounds.height <= 0f) return null
+        if (!gridBounds.contains(pointRoot)) return null
+
+        val cols = gridColumns.coerceAtLeast(1)
+        val rows = gridRows.coerceAtLeast(1)
+        val w = spanX.coerceIn(1, cols)
+        val h = spanY.coerceIn(1, rows)
+        val cellWidth = gridBounds.width / cols
+        val cellHeight = gridBounds.height / rows
+
+        val pointerColFloat = (pointRoot.x - gridBounds.left) / cellWidth
+        val pointerRowFloat = (pointRoot.y - gridBounds.top) / cellHeight
+
+        val targetCol = (pointerColFloat - w / 2f + 0.5f).toInt().coerceIn(0, cols - w)
+        val targetRow = (pointerRowFloat - h / 2f + 0.5f).toInt().coerceIn(0, rows - h)
+        return targetCol to targetRow
     }
 
     fun beginActiveDrag(info: DraggableItemInfo, pointerRoot: Offset) {
@@ -295,6 +365,9 @@ class LauncherDragController {
         longPressContext = null
         customizeItem = null
         openFolderId = null
+        widgetActionContext = null
+        resizingWidgetId = null
+        activeWidgetMove = null
     }
 
     /**
@@ -354,8 +427,8 @@ class LauncherDragController {
             }
         }
 
-        // 3. Active WorkspaceGrid page cell calculated directly from active page boundsInRoot() THIRD
-        val activePage = currentWorkspacePage
+        // 3. Active WorkspaceGrid page cell calculated directly from settled/target page boundsInRoot() THIRD
+        val activePage = activeScrollTargetPage ?: currentWorkspacePage
         val gridBounds = pageGridBoundsRoot[activePage] ?: return null
         if (gridBounds.width <= 0f || gridBounds.height <= 0f) return null
         if (!gridBounds.contains(pointRoot)) return null
@@ -372,6 +445,11 @@ class LauncherDragController {
         val isEmptyOrSelf = occupantId == null || occupantId == draggedItem?.id
         if (isEmptyOrSelf) {
             return DropTarget.WorkspaceCell(page = activePage, cellX = cellX, cellY = cellY)
+        }
+
+        // NEVER drop or merge an icon/folder onto any cell occupied by a widget.
+        if (pageWidgetIds[activePage]?.contains(occupantId) == true) {
+            return null
         }
 
         if (isDraggingFolder) {

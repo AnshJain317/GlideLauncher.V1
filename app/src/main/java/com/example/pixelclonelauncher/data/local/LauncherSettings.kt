@@ -94,6 +94,9 @@ data class LauncherSettings(
     val folderInnerGrid: String = "3x3",
     val folderBlurEnabled: Boolean = true,
     val defaultCoverModeHint: Boolean = false,
+    // Widgets (M4)
+    val widgetCornerRadiusDp: Int = 20,
+    val widgetPaddingDp: Int = 4,
     // Home Gestures (M3)
     val swipeDownGesture: SwipeDownGesture = SwipeDownGesture.EXPAND_NOTIFICATIONS,
     val doubleTapGesture: DoubleTapGesture = DoubleTapGesture.LOCK_SCREEN,

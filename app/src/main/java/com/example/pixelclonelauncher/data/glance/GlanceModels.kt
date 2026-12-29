@@ -44,6 +44,8 @@ data class MusicGlanceState(
     val title: String = "",
     val artist: String = "",
     val packageName: String = "",
+    val appName: String = "",
+    val appIcon: Bitmap? = null,
     val albumArt: Bitmap? = null,
     val isPlaying: Boolean = false,
     val hasActiveSession: Boolean = false
@@ -73,6 +75,7 @@ data class DeliveryGlanceState(
     val etaText: String?,
     val progress: Float, // 0f..1f, -1f if indeterminate
     val contentIntent: PendingIntent?,
+    val previewBitmap: Bitmap? = null,
     val postTimeMillis: Long = System.currentTimeMillis()
 )
 
@@ -82,6 +85,7 @@ data class MapsNavigationGlanceState(
     val details: String,
     val etaText: String?,
     val maneuverIcon: Bitmap? = null,
+    val previewBitmap: Bitmap? = null,
     val contentIntent: PendingIntent? = null
 )
 

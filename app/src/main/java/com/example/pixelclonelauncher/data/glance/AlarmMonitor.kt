@@ -72,24 +72,31 @@ class AlarmMonitor(context: Context) {
     }
 
     companion object {
+        private val CLOCK_PACKAGES = listOf(
+            "com.google.android.deskclock",
+            "com.android.deskclock",
+            "com.sec.android.app.clockpackage",
+            "com.oneplus.deskclock"
+        )
+
         fun openAlarms(context: Context, alarm: AlarmGlanceState?) {
-            val sent = runCatching {
-                val pending = alarm?.showIntent ?: return@runCatching false
-                pending.send()
-                true
-            }.getOrDefault(false)
-            if (sent) return
-
-            val showAlarms = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (runCatching { context.startActivity(showAlarms) }.isSuccess) return
-
-            val deskClock = context.packageManager.getLaunchIntentForPackage("com.google.android.deskclock")
-                ?: context.packageManager.getLaunchIntentForPackage("com.android.deskclock")
-            if (deskClock != null) {
-                deskClock.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(deskClock) }
+            val pending = alarm?.showIntent
+            GlanceIntentLauncher.sendPendingIntentSafely(context, pending) {
+                val showAlarms = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                if (GlanceIntentLauncher.launchPackageOrIntent(context, showAlarms)) {
+                    return@sendPendingIntentSafely
+                }
+                val creatorPkg = runCatching { pending?.creatorPackage }.getOrNull()
+                if (!creatorPkg.isNullOrBlank() &&
+                    GlanceIntentLauncher.launchPackageOrIntent(context, null, creatorPkg)
+                ) {
+                    return@sendPendingIntentSafely
+                }
+                for (pkg in CLOCK_PACKAGES) {
+                    if (GlanceIntentLauncher.launchPackageOrIntent(context, null, pkg)) {
+                        return@sendPendingIntentSafely
+                    }
+                }
             }
         }
     }

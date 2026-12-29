@@ -179,16 +179,18 @@ class CalendarMonitor(context: Context) {
                 val eventIntent = Intent(
                     Intent.ACTION_VIEW,
                     ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (runCatching { context.startActivity(eventIntent) }.isSuccess) return
+                )
+                if (GlanceIntentLauncher.launchPackageOrIntent(context, eventIntent)) return
             }
+            val selector = runCatching {
+                Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+            }.getOrNull()
+            if (GlanceIntentLauncher.launchPackageOrIntent(context, selector)) return
+
             val fallback = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_APP_CALENDAR)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(fallback) }
+            GlanceIntentLauncher.launchPackageOrIntent(context, fallback)
         }
     }
 }

@@ -12,10 +12,12 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 
 /**
  * NotificationListenerService powering Live Delivery Orders (Swiggy, Zomato, Blinkit, Zepto, Uber),
@@ -170,12 +172,16 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         val state = controller.playbackState?.state
         val isActive = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        val pkg = controller.packageName.orEmpty()
+        val (appName, appIcon) = GlanceLiveBridge.resolveAppInfo(this, pkg)
 
         GlanceLiveBridge.updateMusicState(
             MusicGlanceState(
                 title = title,
                 artist = artist,
-                packageName = controller.packageName.orEmpty(),
+                packageName = pkg,
+                appName = appName,
+                appIcon = appIcon,
                 albumArt = art,
                 isPlaying = isActive,
                 hasActiveSession = true
@@ -252,11 +258,13 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         if (primary.isBlank() && secondary.isBlank()) return null
 
         val iconBitmap = extractNotificationIconBitmap(notification)
+        val previewPicture = extractNotificationPicture(this, notification)
         return MapsNavigationGlanceState(
             instruction = primary.ifBlank { secondary },
             details = if (primary.isBlank()) "" else secondary,
             etaText = eta,
             maneuverIcon = iconBitmap,
+            previewBitmap = previewPicture,
             contentIntent = notification.contentIntent
         )
     }
@@ -290,6 +298,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         )?.value?.trim()
 
         val brand = DeliveryBrand.fromPackage(pkg)
+        val previewPicture = extractNotificationPicture(this, notification)
         return DeliveryGlanceState(
             key = sbn.key,
             packageName = pkg,
@@ -299,8 +308,42 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             etaText = etaMatch,
             progress = normalizedProgress,
             contentIntent = notification.contentIntent,
+            previewBitmap = previewPicture,
             postTimeMillis = sbn.postTime
         )
+    }
+
+    /**
+     * Extracts a real notification big picture (if attached) across EXTRA_PICTURE_ICON,
+     * EXTRA_PICTURE, and EXTRA_LARGE_ICON_BIG, scaled down to max 240px wide to keep memory tiny.
+     */
+    private fun extractNotificationPicture(context: Context, notification: Notification): Bitmap? {
+        val extras = notification.extras ?: return null
+        return runCatching {
+            val pictureIcon: Icon? = if (Build.VERSION.SDK_INT >= 33) {
+                extras.getParcelable(Notification.EXTRA_PICTURE_ICON, Icon::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable(Notification.EXTRA_PICTURE_ICON) as? Icon
+            }
+            val fromIcon = pictureIcon?.loadDrawable(context)?.let { drawableToBitmap(it, 240) }
+            val rawBitmap = fromIcon ?: if (Build.VERSION.SDK_INT >= 33) {
+                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
+                    ?: extras.getParcelable(Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                (extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap)
+                    ?: (extras.getParcelable(Notification.EXTRA_LARGE_ICON_BIG) as? Bitmap)
+            }
+            rawBitmap?.let { scaleDownMaxWidth(it, 240) }
+        }.getOrNull()
+    }
+
+    private fun scaleDownMaxWidth(bitmap: Bitmap, maxWidthPx: Int): Bitmap {
+        if (bitmap.width <= maxWidthPx || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+        val ratio = maxWidthPx.toFloat() / bitmap.width.toFloat()
+        val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+        return bitmap.scale(maxWidthPx, targetH, filter = true)
     }
 
     private fun extractNotificationIconBitmap(notification: Notification): Bitmap? {

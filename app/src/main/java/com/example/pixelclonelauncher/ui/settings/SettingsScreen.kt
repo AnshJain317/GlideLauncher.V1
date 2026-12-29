@@ -71,6 +71,7 @@ import kotlin.math.roundToInt
     fun SettingsScreen(
         settings: LauncherSettings,
         isSystemBlurSupported: Boolean,
+        initialCategory: SettingsCategory? = null,
         onBack: () -> Unit,
         onSetEnableBlur: (Boolean) -> Unit,
         onSetDrawerBlurRadiusPx: (Int) -> Unit,
@@ -96,12 +97,15 @@ import kotlin.math.roundToInt
         onSetFolderShape: (String) -> Unit,
         onSetFolderInnerGrid: (String) -> Unit,
         onSetFolderBlurEnabled: (Boolean) -> Unit,
+        onSetWidgetCornerRadiusDp: (Int) -> Unit = {},
+        onSetWidgetPaddingDp: (Int) -> Unit = {},
+        onOpenWidgetPicker: () -> Unit = {},
         onSetHapticFeedbackEnabled: (Boolean) -> Unit,
         onSetStatusBarIconTint: (String) -> Unit,
         glanceActions: AtAGlanceSettingsActions,
         modifier: Modifier = Modifier
     ) {
-    var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var selectedCategory by remember(initialCategory) { mutableStateOf<SettingsCategory?>(initialCategory) }
     var searchQuery by remember { mutableStateOf("") }
     var showShortcutDialog by remember { mutableStateOf(false) }
     var showSearchProviderDialog by remember { mutableStateOf(false) }
@@ -144,6 +148,9 @@ import kotlin.math.roundToInt
         onSetFolderShape,
         onSetFolderInnerGrid,
         onSetFolderBlurEnabled,
+        onSetWidgetCornerRadiusDp,
+        onSetWidgetPaddingDp,
+        onOpenWidgetPicker,
         onSetHapticFeedbackEnabled,
         onSetStatusBarIconTint
     ) {
@@ -165,6 +172,7 @@ import kotlin.math.roundToInt
             onOpenDoubleTapPicker = { showDoubleTapDialog = true },
             onOpenFolderShapePicker = { showFolderShapeDialog = true },
             onOpenAtAGlanceCategory = { selectedCategory = SettingsCategory.AT_A_GLANCE },
+            onOpenWidgetPicker = onOpenWidgetPicker,
             onSetShowAtAGlance = onSetShowAtAGlance,
             onSetHideHomeLabels = onSetHideHomeLabels,
             onSetHomeGridColumns = onSetHomeGridColumns,
@@ -174,6 +182,8 @@ import kotlin.math.roundToInt
             onSetFolderShape = onSetFolderShape,
             onSetFolderInnerGrid = onSetFolderInnerGrid,
             onSetFolderBlurEnabled = onSetFolderBlurEnabled,
+            onSetWidgetCornerRadiusDp = onSetWidgetCornerRadiusDp,
+            onSetWidgetPaddingDp = onSetWidgetPaddingDp,
             onSetHapticFeedbackEnabled = onSetHapticFeedbackEnabled,
             onSetStatusBarIconTint = onSetStatusBarIconTint
         )
@@ -651,16 +661,22 @@ private fun SettingsCategoryDetail(
             }
 
             SettingsCategory.WIDGETS -> {
-                item { SettingsSectionHeader("Planned for Milestone 4") }
+                item { SettingsSectionHeader("Widget Appearance") }
                 item {
                     SettingsCardGroup {
-                        SettingsPlaceholderRow("Widget corner radius", "0–40dp global rounding slider", "M4")
+                        RenderSettingEntry(SettingId.WIDGET_CORNER_RADIUS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
-                        SettingsPlaceholderRow("Widget padding", "Compact or spacious margins", "M4")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Force resize widgets", "Override provider min bounds", "M4")
-                        SettingRowDivider()
-                        SettingsPlaceholderRow("Widget overlap", "Allow layered widget placements", "M4")
+                        RenderSettingEntry(SettingId.WIDGET_PADDING, settings, isSystemBlurSupported, actions)
+                    }
+                }
+                item { SettingsSectionHeader("Add Widgets") }
+                item {
+                    SettingsCardGroup {
+                        SettingsChoiceRow(
+                            title = "Browse & add widgets",
+                            currentValue = "Open searchable Android widget picker",
+                            onClick = actions.onOpenWidgetPicker
+                        )
                     }
                 }
             }
@@ -898,6 +914,24 @@ private fun RenderSettingEntry(
             }
         )
 
+        SettingId.WIDGET_CORNER_RADIUS -> SettingsSliderRow(
+            title = "Widget corner rounding",
+            subtitle = "Global rounded corner radius for placed widgets",
+            value = settings.widgetCornerRadiusDp.toFloat(),
+            valueRange = 0f..40f,
+            onValueChange = { actions.onSetWidgetCornerRadiusDp(it.roundToInt()) },
+            valueLabel = "${settings.widgetCornerRadiusDp} dp",
+            onReset = { actions.onSetWidgetCornerRadiusDp(20) }
+        )
+        SettingId.WIDGET_PADDING -> SettingsSliderRow(
+            title = "Widget padding",
+            subtitle = "Breathing margin around placed widgets",
+            value = settings.widgetPaddingDp.toFloat(),
+            valueRange = 0f..12f,
+            onValueChange = { actions.onSetWidgetPaddingDp(it.roundToInt()) },
+            valueLabel = "${settings.widgetPaddingDp} dp",
+            onReset = { actions.onSetWidgetPaddingDp(4) }
+        )
         SettingId.PLACEHOLDER_WIDGETS -> SettingsPlaceholderRow("Widget corner radius & padding", "Coming in next milestone", "M4")
         SettingId.PLACEHOLDER_GESTURES -> SettingsPlaceholderRow("Home swipe gestures", "Coming in next milestone", "M3")
         SettingId.PLACEHOLDER_BACKUP -> SettingsPlaceholderRow("Export & import JSON backup", "Coming in next milestone", "M5")
@@ -923,6 +957,7 @@ private data class SettingsActions(
     val onOpenDoubleTapPicker: () -> Unit,
     val onOpenFolderShapePicker: () -> Unit,
     val onOpenAtAGlanceCategory: () -> Unit,
+    val onOpenWidgetPicker: () -> Unit,
     val onSetShowAtAGlance: (Boolean) -> Unit,
     val onSetHideHomeLabels: (Boolean) -> Unit,
     val onSetHomeGridColumns: (Int) -> Unit,
@@ -932,6 +967,8 @@ private data class SettingsActions(
     val onSetFolderShape: (String) -> Unit,
     val onSetFolderInnerGrid: (String) -> Unit,
     val onSetFolderBlurEnabled: (Boolean) -> Unit,
+    val onSetWidgetCornerRadiusDp: (Int) -> Unit,
+    val onSetWidgetPaddingDp: (Int) -> Unit,
     val onSetHapticFeedbackEnabled: (Boolean) -> Unit,
     val onSetStatusBarIconTint: (String) -> Unit
 )
@@ -961,6 +998,8 @@ private enum class SettingId {
     FOLDER_SHAPE,
     FOLDER_INNER_GRID,
     FOLDER_BLUR,
+    WIDGET_CORNER_RADIUS,
+    WIDGET_PADDING,
     HAPTIC_FEEDBACK,
     STATUS_BAR_TINT,
     PLACEHOLDER_WIDGETS,
@@ -1168,11 +1207,18 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "folder blur"
     ),
     SearchableSettingEntry(
-        SettingId.PLACEHOLDER_WIDGETS,
+        SettingId.WIDGET_CORNER_RADIUS,
         SettingsCategory.WIDGETS,
-        "Widget corner radius & padding",
-        "Resize & overlap controls",
-        "widget picker radius padding resize"
+        "Widget corner rounding",
+        "Global rounded corner radius (0–40 dp)",
+        "widget corner radius rounding shape"
+    ),
+    SearchableSettingEntry(
+        SettingId.WIDGET_PADDING,
+        SettingsCategory.WIDGETS,
+        "Widget padding",
+        "Breathing margin around widgets (0–12 dp)",
+        "widget padding margin spacing"
     ),
     SearchableSettingEntry(
         SettingId.PLACEHOLDER_BACKUP,

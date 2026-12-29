@@ -27,8 +27,10 @@ import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
+import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
 import com.example.pixelclonelauncher.data.local.WorkspaceItemDao
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,7 +77,8 @@ class LauncherViewModel(
     val calendarMonitor: CalendarMonitor,
     val alarmMonitor: AlarmMonitor,
     val batteryMonitor: BatteryMonitor,
-    val hydrationManager: HydrationManager
+    val hydrationManager: HydrationManager,
+    val widgetHostManager: WidgetHostManager
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -163,6 +166,7 @@ class LauncherViewModel(
                     }
                 } else {
                     cleanupFoldersInRoom()
+                    widgetHostManager.pruneOrphanedWidgets(workspaceItemDao)
                 }
             }
         }
@@ -321,13 +325,28 @@ class LauncherViewModel(
                     return@withLock
                 }
 
-                val existingItem = allItems.find {
-                    it.folderId == null &&
-                        it.id != current.id &&
-                        it.container == container &&
-                        it.pageIndex == targetPage &&
-                        it.cellX == cellX &&
-                        it.cellY == targetCellY
+                val existingItem = if (container == ContainerType.WORKSPACE) {
+                    WorkspaceGridOccupancy.itemOccupyingCell(
+                        items = allItems,
+                        page = targetPage,
+                        col = cellX,
+                        row = targetCellY,
+                        excludeItemId = current.id
+                    )
+                } else {
+                    allItems.find {
+                        it.folderId == null &&
+                            it.id != current.id &&
+                            it.container == container &&
+                            it.pageIndex == targetPage &&
+                            it.cellX == cellX &&
+                            it.cellY == targetCellY
+                    }
+                }
+
+                // NEVER allow an icon/folder to drop onto or swap with a widget.
+                if (existingItem?.type == ItemType.WIDGET) {
+                    return@withLock
                 }
 
                 val oldFolderId = current.folderId
@@ -522,7 +541,9 @@ class LauncherViewModel(
 
                 workspaceItemDao.deleteItem(current)
 
-                if (oldFolderId != null) {
+                if (current.type == ItemType.WIDGET && current.appWidgetId >= 0) {
+                    widgetHostManager.deleteWidgetId(current.appWidgetId)
+                } else if (oldFolderId != null) {
                     unwrapFolderIfNeeded(workspaceItemDao.getAllItemsOnce(), oldFolderId)
                 } else if (current.type == ItemType.FOLDER) {
                     workspaceItemDao.deleteByFolderId(current.id.toString())
@@ -574,12 +595,26 @@ class LauncherViewModel(
                 val targetCellY = if (container == ContainerType.DOCK) 0 else cellY
                 val appKey = "${app.packageName}::${app.activityName}"
 
-                val existingItem = allItems.find {
-                    it.folderId == null &&
-                        it.container == container &&
-                        it.pageIndex == targetPage &&
-                        it.cellX == cellX &&
-                        it.cellY == targetCellY
+                val existingItem = if (container == ContainerType.WORKSPACE) {
+                    WorkspaceGridOccupancy.itemOccupyingCell(
+                        items = allItems,
+                        page = targetPage,
+                        col = cellX,
+                        row = targetCellY
+                    )
+                } else {
+                    allItems.find {
+                        it.folderId == null &&
+                            it.container == container &&
+                            it.pageIndex == targetPage &&
+                            it.cellX == cellX &&
+                            it.cellY == targetCellY
+                    }
+                }
+
+                // NEVER overwrite or merge into a widget cell.
+                if (existingItem?.type == ItemType.WIDGET) {
+                    return@withLock
                 }
 
                 when {
@@ -657,33 +692,26 @@ class LauncherViewModel(
         viewModelScope.launch {
             val inserted = workspaceMutex.withLock {
                 val items = workspaceItemDao.getAllItemsOnce()
-                    .filter { it.container == ContainerType.WORKSPACE && it.folderId == null }
-                var found: Pair<Int, Pair<Int, Int>>? = null
-                outer@ for (page in 0..5) {
-                    for (y in 0 until rows) {
-                        for (x in 0 until columns) {
-                            val occupied = items.any { it.pageIndex == page && it.cellX == x && it.cellY == y }
-                            if (!occupied) {
-                                found = page to (x to y)
-                                break@outer
-                            }
-                        }
-                    }
-                }
-                val target = found ?: return@withLock null
-                val (page, coords) = target
+                val placement = WorkspaceGridOccupancy.findFirstAvailableSpace(
+                    items = items,
+                    preferredPage = 0,
+                    spanX = 1,
+                    spanY = 1,
+                    maxCols = columns,
+                    maxRows = rows
+                )
                 val id = workspaceItemDao.insertItem(
                     WorkspaceItemEntity(
                         type = ItemType.APP,
-                        pageIndex = page,
-                        cellX = coords.first,
-                        cellY = coords.second,
+                        pageIndex = placement.page,
+                        cellX = placement.cellX,
+                        cellY = placement.cellY,
                         container = ContainerType.WORKSPACE,
                         packageName = app.packageName,
                         activityName = app.activityName
                     )
                 ).toInt()
-                id to page
+                id to placement.page
             }
             if (inserted != null) {
                 val (id, page) = inserted
@@ -705,27 +733,20 @@ class LauncherViewModel(
         viewModelScope.launch {
             val inserted = workspaceMutex.withLock {
                 val items = workspaceItemDao.getAllItemsOnce()
-                    .filter { it.container == ContainerType.WORKSPACE && it.folderId == null }
-                var found: Pair<Int, Pair<Int, Int>>? = null
-                outer@ for (page in 0..5) {
-                    for (y in 0 until rows) {
-                        for (x in 0 until columns) {
-                            val occupied = items.any { it.pageIndex == page && it.cellX == x && it.cellY == y }
-                            if (!occupied) {
-                                found = page to (x to y)
-                                break@outer
-                            }
-                        }
-                    }
-                }
-                val target = found ?: return@withLock null
-                val (page, coords) = target
+                val placement = WorkspaceGridOccupancy.findFirstAvailableSpace(
+                    items = items,
+                    preferredPage = 0,
+                    spanX = 1,
+                    spanY = 1,
+                    maxCols = columns,
+                    maxRows = rows
+                )
                 val id = workspaceItemDao.insertItem(
                     WorkspaceItemEntity(
                         type = ItemType.APP,
-                        pageIndex = page,
-                        cellX = coords.first,
-                        cellY = coords.second,
+                        pageIndex = placement.page,
+                        cellX = placement.cellX,
+                        cellY = placement.cellY,
                         container = ContainerType.WORKSPACE,
                         packageName = packageName,
                         activityName = activityName,
@@ -733,7 +754,7 @@ class LauncherViewModel(
                         shortcutId = shortcutId
                     )
                 ).toInt()
-                id to page
+                id to placement.page
             }
             if (inserted != null) {
                 val (id, page) = inserted
@@ -854,6 +875,145 @@ class LauncherViewModel(
 
     fun setFolderBlurEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesDataStore.setFolderBlurEnabled(enabled) }
+    }
+
+    // Milestone 4A: Widget placement, moving, resizing, orphan cleanup & settings
+    fun addWidgetToHome(
+        appWidgetId: Int,
+        providerComponent: String,
+        packageName: String,
+        spanX: Int,
+        spanY: Int,
+        preferredPage: Int,
+        columns: Int,
+        rows: Int,
+        onAdded: ((itemId: Int, pageIndex: Int) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val inserted = workspaceMutex.withLock {
+                val items = workspaceItemDao.getAllItemsOnce()
+                val placement = WorkspaceGridOccupancy.findFirstAvailableSpace(
+                    items = items,
+                    preferredPage = preferredPage,
+                    spanX = spanX,
+                    spanY = spanY,
+                    maxCols = columns,
+                    maxRows = rows
+                )
+                val safeSpanX = spanX.coerceIn(1, columns.coerceAtLeast(1))
+                val safeSpanY = spanY.coerceIn(1, rows.coerceAtLeast(1))
+                val id = workspaceItemDao.insertItem(
+                    WorkspaceItemEntity(
+                        type = ItemType.WIDGET,
+                        pageIndex = placement.page,
+                        cellX = placement.cellX,
+                        cellY = placement.cellY,
+                        container = ContainerType.WORKSPACE,
+                        packageName = packageName,
+                        appWidgetId = appWidgetId,
+                        spanX = safeSpanX,
+                        spanY = safeSpanY,
+                        widgetProviderClass = providerComponent
+                    )
+                ).toInt()
+                id to placement.page
+            }
+            val (id, page) = inserted
+            _homeRevealEvent.value = HomeRevealEvent(itemId = id, pageIndex = page)
+            onAdded?.invoke(id, page)
+        }
+    }
+
+    fun moveWidgetItem(
+        item: WorkspaceItemEntity,
+        targetPage: Int,
+        targetCol: Int,
+        targetRow: Int,
+        columns: Int,
+        rows: Int
+    ) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val allItems = workspaceItemDao.getAllItemsOnce()
+                val current = allItems.find { it.id == item.id && it.type == ItemType.WIDGET }
+                    ?: return@withLock
+                val fits = WorkspaceGridOccupancy.canPlaceSpan(
+                    items = allItems,
+                    page = targetPage,
+                    col = targetCol,
+                    row = targetRow,
+                    spanX = current.spanX,
+                    spanY = current.spanY,
+                    maxCols = columns,
+                    maxRows = rows,
+                    excludeItemId = current.id
+                )
+                if (!fits) return@withLock
+                workspaceItemDao.updateItem(
+                    current.copy(
+                        pageIndex = targetPage,
+                        cellX = targetCol,
+                        cellY = targetRow,
+                        container = ContainerType.WORKSPACE,
+                        folderId = null
+                    )
+                )
+            }
+        }
+    }
+
+    fun resizeWidgetItem(
+        itemId: Int,
+        newCol: Int,
+        newRow: Int,
+        newSpanX: Int,
+        newSpanY: Int,
+        columns: Int,
+        rows: Int
+    ) {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                val allItems = workspaceItemDao.getAllItemsOnce()
+                val current = allItems.find { it.id == itemId && it.type == ItemType.WIDGET }
+                    ?: return@withLock
+                val fits = WorkspaceGridOccupancy.canPlaceSpan(
+                    items = allItems,
+                    page = current.pageIndex,
+                    col = newCol,
+                    row = newRow,
+                    spanX = newSpanX,
+                    spanY = newSpanY,
+                    maxCols = columns,
+                    maxRows = rows,
+                    excludeItemId = current.id
+                )
+                if (!fits) return@withLock
+                workspaceItemDao.updateItem(
+                    current.copy(
+                        cellX = newCol,
+                        cellY = newRow,
+                        spanX = newSpanX.coerceAtLeast(1),
+                        spanY = newSpanY.coerceAtLeast(1)
+                    )
+                )
+            }
+        }
+    }
+
+    fun pruneOrphanedWidgets() {
+        viewModelScope.launch {
+            workspaceMutex.withLock {
+                widgetHostManager.pruneOrphanedWidgets(workspaceItemDao)
+            }
+        }
+    }
+
+    fun setWidgetCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { preferencesDataStore.setWidgetCornerRadiusDp(radiusDp) }
+    }
+
+    fun setWidgetPaddingDp(paddingDp: Int) {
+        viewModelScope.launch { preferencesDataStore.setWidgetPaddingDp(paddingDp) }
     }
 
     fun setDefaultCoverModeHint(hint: Boolean) {
@@ -1066,6 +1226,12 @@ class LauncherViewModel(
         }
     }
 
+    fun undoHydrationGlass() {
+        viewModelScope.launch {
+            hydrationManager.undoGlass()
+        }
+    }
+
     private fun filterApps(allApps: List<AppInfo>, rawQuery: String): List<AppInfo> {
         val query = rawQuery.trim()
         if (query.isEmpty()) return allApps
@@ -1152,7 +1318,8 @@ class LauncherViewModel(
                         calendarMonitor = appContainer.calendarMonitor,
                         alarmMonitor = appContainer.alarmMonitor,
                         batteryMonitor = appContainer.batteryMonitor,
-                        hydrationManager = appContainer.hydrationManager
+                        hydrationManager = appContainer.hydrationManager,
+                        widgetHostManager = appContainer.widgetHostManager
                     ) as T
                 }
             }

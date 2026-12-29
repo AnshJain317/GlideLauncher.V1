@@ -1,7 +1,10 @@
 package com.example.pixelclonelauncher.ui.home
 
 import android.graphics.Rect
+import android.os.Build
 import android.os.UserHandle
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -18,24 +21,33 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
@@ -44,9 +56,15 @@ import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.ui.HomeRevealEvent
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class DragEdge {
     NONE,
@@ -69,6 +87,9 @@ fun HomeScreen(
     searchBarProvider: SearchBarProvider = SearchBarProvider.GOOGLE,
     settings: LauncherSettings,
     dragController: LauncherDragController,
+    widgetHostManager: WidgetHostManager? = null,
+    onWidgetResizeCommit: ((itemId: Int, col: Int, row: Int, spanX: Int, spanY: Int) -> Unit)? = null,
+    onCurrentPageChange: ((Int) -> Unit)? = null,
     folderShape: String = "Circle",
     hideHomeAppLabels: Boolean = false,
     iconSizeScale: Float = 1.0f,
@@ -88,7 +109,10 @@ fun HomeScreen(
     onRefreshChargeTime: () -> Unit = {},
     onTurnOffTorch: () -> Unit = {},
     onAddHydrationGlass: () -> Unit = {},
+    onUndoHydrationGlass: () -> Unit = {},
     onSnoozeHydration15m: () -> Unit = {},
+    onResetHydrationToday: () -> Unit = {},
+    onOpenHydrationSettings: () -> Unit = {},
     onEmptySpaceLongPress: () -> Unit,
     onEmptySpaceDoubleTap: () -> Unit = {},
     onSearchClick: () -> Unit,
@@ -109,32 +133,101 @@ fun HomeScreen(
     }
     val savedPageCount = (maxOccupiedPage + 1).coerceAtLeast(1)
 
-    // Append ONE temporary empty page on the right while activeDrag != null.
+    // Append ONE temporary empty page on the right while activeDrag or activeWidgetMove != null.
     val activeDrag = dragController.activeDrag
+    val activeWidgetMove = dragController.activeWidgetMove
+    val isAnyDragActive = activeDrag != null || activeWidgetMove != null
+    val activeDraggedItemId = activeDrag?.itemId ?: activeWidgetMove?.item?.id
     val lastPageItems = remember(workspaceRootItems, savedPageCount) {
         workspaceRootItems.filter { it.pageIndex == savedPageCount - 1 }
     }
-    val shouldAppendVirtualPage = activeDrag != null &&
+    val shouldAppendVirtualPage = isAnyDragActive &&
         savedPageCount < MAX_WORKSPACE_PAGES &&
-        (savedPageCount == 1 || lastPageItems.any { it.id != activeDrag.itemId })
+        (savedPageCount == 1 || lastPageItems.any { it.id != activeDraggedItemId })
 
     val effectivePageCount = if (shouldAppendVirtualPage) savedPageCount + 1 else savedPageCount
     val latestEffectivePageCount by rememberUpdatedState(effectivePageCount)
+    val latestSavedPageCount by rememberUpdatedState(savedPageCount)
+    val latestIsAnyDragActive by rememberUpdatedState(isAnyDragActive)
     val pagerState = rememberPagerState(pageCount = { effectivePageCount })
+    val pagerScope = rememberCoroutineScope()
+    var pageTurnJob by remember { mutableStateOf<Job?>(null) }
 
-    // Prune back to the last valid page automatically when drag ends or trailing page is empty.
+    val pageTurnSpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        onCurrentPageChange?.invoke(pagerState.currentPage)
+    }
+
+    // Prune back to the last valid page automatically when drag ends or trailing page is empty,
+    // without fighting an in-flight programmatic page turn.
     LaunchedEffect(effectivePageCount) {
-        if (pagerState.currentPage >= effectivePageCount) {
-            pagerState.animateScrollToPage((effectivePageCount - 1).coerceAtLeast(0))
+        if (pageTurnJob?.isActive != true && pagerState.currentPage >= effectivePageCount) {
+            val clamped = (effectivePageCount - 1).coerceAtLeast(0)
+            pagerScope.launch {
+                pagerState.animateScrollToPage(clamped, animationSpec = pageTurnSpring)
+            }
         }
     }
 
-    // Scroll cleanly to destination page when an app or shortcut is added from App Drawer.
-    LaunchedEffect(homeRevealEvent?.token) {
+    // Unconditional post-drag / post-move snap-settle recovery so releasing mid-turn NEVER strands the pager.
+    LaunchedEffect(isAnyDragActive) {
+        if (!isAnyDragActive) {
+            pagerScope.launch {
+                pageTurnJob?.join()
+                val maxRealPage = (latestSavedPageCount - 1).coerceAtLeast(0)
+                val settleTarget = pagerState.currentPage.coerceIn(0, maxRealPage)
+                if (pagerState.currentPage != settleTarget ||
+                    abs(pagerState.currentPageOffsetFraction) > 0.01f
+                ) {
+                    pagerState.animateScrollToPage(settleTarget, animationSpec = pageTurnSpring)
+                }
+                dragController.currentWorkspacePage = settleTarget
+                dragController.activeScrollTargetPage = null
+            }
+        }
+    }
+
+    // Safety net: if scrolling is idle with no drag active and offset is still non-zero, settle cleanly.
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            Triple(
+                pagerState.isScrollInProgress,
+                pagerState.currentPageOffsetFraction,
+                latestIsAnyDragActive
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (scrolling, offset, dragging) ->
+                if (!scrolling && !dragging && abs(offset) > 0.01f && pageTurnJob?.isActive != true) {
+                    delay(60L)
+                    if (!pagerState.isScrollInProgress &&
+                        !latestIsAnyDragActive &&
+                        abs(pagerState.currentPageOffsetFraction) > 0.01f &&
+                        pageTurnJob?.isActive != true
+                    ) {
+                        val maxRealPage = (latestSavedPageCount - 1).coerceAtLeast(0)
+                        val settleTarget = pagerState.currentPage.coerceIn(0, maxRealPage)
+                        pagerScope.launch {
+                            pagerState.animateScrollToPage(settleTarget, animationSpec = pageTurnSpring)
+                        }
+                    }
+                }
+            }
+    }
+
+    // Scroll cleanly to destination page when an app, shortcut, or widget is added.
+    LaunchedEffect(homeRevealEvent?.token, effectivePageCount) {
         val event = homeRevealEvent ?: return@LaunchedEffect
+        if (event.pageIndex >= latestEffectivePageCount) return@LaunchedEffect
         val targetPage = event.pageIndex.coerceIn(0, (latestEffectivePageCount - 1).coerceAtLeast(0))
         if (pagerState.currentPage != targetPage) {
-            pagerState.animateScrollToPage(targetPage)
+            pagerState.animateScrollToPage(targetPage, animationSpec = pageTurnSpring)
         }
         delay(650L)
         onRevealEventHandled()
@@ -142,31 +235,61 @@ fun HomeScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val edgeThresholdPx = with(density) { 48.dp.toPx() }
 
-        // Discrete edge computed directly from activeDrag.pointerX.
-        val edge = when {
-            activeDrag == null -> DragEdge.NONE
-            activeDrag.pointerX < screenWidthPx * 0.14f && pagerState.currentPage > 0 -> DragEdge.LEFT
-            activeDrag.pointerX > screenWidthPx * 0.86f && pagerState.currentPage < effectivePageCount - 1 -> DragEdge.RIGHT
-            else -> DragEdge.NONE
+        // Symmetric edge direction decoupled from pagerState.currentPage so crossing offset = 0.5f
+        // NEVER flips edgeDirection to 0 or cancels an in-flight animateScrollToPage!
+        val activePointerRoot = activeDrag?.pointerRoot
+            ?: activeWidgetMove?.pointerRoot?.takeIf { it != Offset.Zero }
+        val activePointerX = activePointerRoot?.x
+        val edgeDirection = when {
+            !isAnyDragActive || activePointerX == null -> 0
+            activePointerX <= edgeThresholdPx -> -1
+            activePointerX >= screenWidthPx - edgeThresholdPx -> 1
+            else -> 0
         }
+        val latestEdgeDirection by rememberUpdatedState(edgeDirection)
 
-        LaunchedEffect(activeDrag != null, edge) {
-            if (dragController.activeDrag != null && edge != DragEdge.NONE) {
-                delay(350L)
-                while (isActive && dragController.activeDrag != null) {
-                    val target = when (edge) {
-                        DragEdge.LEFT -> (pagerState.currentPage - 1).coerceAtLeast(0)
-                        DragEdge.RIGHT -> (pagerState.currentPage + 1)
-                            .coerceAtMost((latestEffectivePageCount - 1).coerceAtLeast(0))
-                        DragEdge.NONE -> pagerState.currentPage
+        // Dwell timer runs independently of the scroll animation, which is launched on pagerScope.
+        LaunchedEffect(edgeDirection) {
+            if (edgeDirection == 0) return@LaunchedEffect
+            delay(350L)
+            while (isActive && latestEdgeDirection != 0 && latestIsAnyDragActive) {
+                if (pageTurnJob?.isActive == true) {
+                    delay(50L)
+                    continue
+                }
+                val basePage = if (pagerState.isScrollInProgress) {
+                    pagerState.targetPage
+                } else {
+                    pagerState.currentPage
+                }
+                val maxPage = (latestEffectivePageCount - 1).coerceAtLeast(0)
+                val targetPage = (basePage + latestEdgeDirection).coerceIn(0, maxPage)
+                if (targetPage != basePage) {
+                    dragController.activeScrollTargetPage = targetPage
+                    val job = pagerScope.launch {
+                        try {
+                            pagerState.animateScrollToPage(
+                                page = targetPage,
+                                animationSpec = pageTurnSpring
+                            )
+                            dragController.currentWorkspacePage = targetPage
+                            dragController.refreshHoveredTarget()
+                            dragController.activeWidgetMove?.let { move ->
+                                dragController.activeWidgetMove = move.copy(targetPage = targetPage)
+                            }
+                        } finally {
+                            dragController.activeScrollTargetPage = null
+                        }
                     }
-                    if (target != pagerState.currentPage) {
-                        pagerState.animateScrollToPage(target)
-                        dragController.currentWorkspacePage = target
-                        dragController.refreshHoveredTarget()
-                    }
-                    delay(600L)
+                    pageTurnJob = job
+                    // Canceling this dwell loop (e.g. finger leaves edge) does NOT cancel `job`.
+                    job.join()
+                    delay(400L)
+                } else {
+                    delay(120L)
                 }
             }
         }
@@ -235,7 +358,12 @@ fun HomeScreen(
                             }
                         },
                         onLongClick = {
-                            if (dragController.activeDrag == null && dragController.longPressedItem == null) {
+                            if (dragController.activeDrag == null &&
+                                dragController.activeWidgetMove == null &&
+                                dragController.resizingWidgetId == null &&
+                                dragController.widgetActionContext == null &&
+                                dragController.longPressedItem == null
+                            ) {
                                 if (hapticFeedbackEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
@@ -250,6 +378,8 @@ fun HomeScreen(
                     pagerState = pagerState,
                     dragController = dragController,
                     settings = settings,
+                    widgetHostManager = widgetHostManager,
+                    onWidgetResizeCommit = onWidgetResizeCommit,
                     showAtAGlance = showAtAGlance,
                     useDarkAtAGlanceText = useDarkAtAGlanceText,
                     onAtAGlanceClick = onAtAGlanceClick,
@@ -257,7 +387,10 @@ fun HomeScreen(
                     onRefreshChargeTime = onRefreshChargeTime,
                     onTurnOffTorch = onTurnOffTorch,
                     onAddHydrationGlass = onAddHydrationGlass,
+                    onUndoHydrationGlass = onUndoHydrationGlass,
                     onSnoozeHydration15m = onSnoozeHydration15m,
+                    onResetHydrationToday = onResetHydrationToday,
+                    onOpenHydrationSettings = onOpenHydrationSettings,
                     idleHorizontalPadding = horizontalPadding,
                     columns = homeGridColumns,
                     rows = homeGridRows,
@@ -280,7 +413,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = horizontalPadding)
-                        .padding(bottom = 6.dp),
+                        .padding(top = 8.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -334,7 +467,40 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
         }
+
+        // Edge drag system-gesture-back protection (API 29+, <= 200.dp per edge limit)
+        if (isAnyDragActive && activePointerRoot != null) {
+            val bandHeightDp = 180.dp
+            val bandHeightPx = with(density) { bandHeightDp.toPx() }
+            val topPx = (activePointerRoot.y - bandHeightPx / 2f)
+                .coerceIn(0f, (screenHeightPx - bandHeightPx).coerceAtLeast(0f))
+                .roundToInt()
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(0, topPx) }
+                    .width(48.dp)
+                    .height(bandHeightDp)
+                    .safeSystemGestureExclusion()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(0, topPx) }
+                    .width(48.dp)
+                    .height(bandHeightDp)
+                    .safeSystemGestureExclusion()
+            )
+        }
     }
 }
+
+private fun Modifier.safeSystemGestureExclusion(): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        this.systemGestureExclusion()
+    } else {
+        this
+    }
 
 private const val MAX_WORKSPACE_PAGES = 6

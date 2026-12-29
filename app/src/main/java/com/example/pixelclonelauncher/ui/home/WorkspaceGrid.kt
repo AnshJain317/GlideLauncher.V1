@@ -2,10 +2,14 @@ package com.example.pixelclonelauncher.ui.home
 
 import android.graphics.Rect
 import android.os.UserHandle
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,8 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,16 +46,24 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
+import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.ui.components.AppIconTile
 import com.example.pixelclonelauncher.ui.home.glance.AtAGlanceSlot
+import com.example.pixelclonelauncher.ui.widgets.WidgetResizeOverlay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -58,6 +73,8 @@ fun WorkspaceGrid(
     pagerState: PagerState,
     dragController: LauncherDragController,
     settings: LauncherSettings,
+    widgetHostManager: WidgetHostManager? = null,
+    onWidgetResizeCommit: ((itemId: Int, col: Int, row: Int, spanX: Int, spanY: Int) -> Unit)? = null,
     showAtAGlance: Boolean = true,
     useDarkAtAGlanceText: Boolean = false,
     onAtAGlanceClick: () -> Unit = {},
@@ -65,7 +82,10 @@ fun WorkspaceGrid(
     onRefreshChargeTime: () -> Unit = {},
     onTurnOffTorch: () -> Unit = {},
     onAddHydrationGlass: () -> Unit = {},
+    onUndoHydrationGlass: () -> Unit = {},
     onSnoozeHydration15m: () -> Unit = {},
+    onResetHydrationToday: () -> Unit = {},
+    onOpenHydrationSettings: () -> Unit = {},
     idleHorizontalPadding: Dp = 18.dp,
     columns: Int = 4,
     rows: Int = 5,
@@ -89,18 +109,26 @@ fun WorkspaceGrid(
     }
 
     LaunchedEffect(pagerState.currentPage, dragController.activeDrag != null) {
-        dragController.currentWorkspacePage = pagerState.currentPage
-        dragController.refreshHoveredTarget()
+        if (dragController.activeScrollTargetPage == null) {
+            dragController.currentWorkspacePage = pagerState.currentPage
+            dragController.refreshHoveredTarget()
+        }
     }
 
     val cardShape = RoundedCornerShape(24.dp)
     val longPressCtx = dragController.longPressContext
     var isTouchingAtAGlance by remember { mutableStateOf(false) }
+    val isWidgetMoveActive = dragController.activeWidgetMove != null
+    val isWidgetResizeActive = dragController.resizingWidgetId != null
+    val density = LocalDensity.current
 
     // Full-width HorizontalPager (0.dp contentPadding) so grid cell coordinates NEVER jump mid-drag.
     HorizontalPager(
         state = pagerState,
-        userScrollEnabled = dragController.activeDrag == null && !isTouchingAtAGlance,
+        userScrollEnabled = dragController.activeDrag == null &&
+            !isWidgetMoveActive &&
+            !isWidgetResizeActive &&
+            !isTouchingAtAGlance,
         beyondViewportPageCount = 1,
         contentPadding = PaddingValues(0.dp),
         pageSpacing = 0.dp,
@@ -114,11 +142,14 @@ fun WorkspaceGrid(
             }
         }
         val pageOccupants = remember(pageItems) {
-            pageItems.associate { (it.cellX to it.cellY) to it.id }
+            WorkspaceGridOccupancy.buildPageOccupantMap(pageItems)
+        }
+        val pageWidgetIds = remember(pageItems) {
+            pageItems.filter { it.type == ItemType.WIDGET }.map { it.id }.toSet()
         }
 
-        LaunchedEffect(page, pageOccupants) {
-            dragController.updatePageOccupants(page, pageOccupants)
+        LaunchedEffect(page, pageOccupants, pageWidgetIds) {
+            dragController.updatePageOccupants(page, pageOccupants, pageWidgetIds)
         }
 
         DisposableEffect(page) {
@@ -128,7 +159,7 @@ fun WorkspaceGrid(
             }
         }
 
-        val isDragging = dragController.activeDrag != null
+        val isDragging = dragController.activeDrag != null || isWidgetMoveActive
 
         // Fixed horizontal padding applied inside each page so bounds never shift during drag.
         // clipToBounds ensures Page 0 content (including At a Glance) never bleeds onto Page 1+.
@@ -166,7 +197,10 @@ fun WorkspaceGrid(
                         onRefreshChargeTime = onRefreshChargeTime,
                         onTurnOffTorch = onTurnOffTorch,
                         onAddHydrationGlass = onAddHydrationGlass,
+                        onUndoHydrationGlass = onUndoHydrationGlass,
                         onSnoozeHydration15m = onSnoozeHydration15m,
+                        onResetHydrationToday = onResetHydrationToday,
+                        onOpenHydrationSettings = onOpenHydrationSettings,
                         onInteractionActiveChange = { isTouchingAtAGlance = it },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -179,14 +213,66 @@ fun WorkspaceGrid(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .padding(bottom = 12.dp)
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) {
                                 dragController.registerPageGridBounds(page, coords.boundsInRoot())
                             }
                         }
+                        .then(
+                            if (isWidgetResizeActive) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { dragController.resizingWidgetId = null }
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     val cellWidth = maxWidth / columns
                     val cellHeight = maxHeight / rows
+                    val cellWidthDpFloat = cellWidth.value
+                    val cellHeightDpFloat = cellHeight.value
+
+                    LaunchedEffect(cellWidthDpFloat, cellHeightDpFloat) {
+                        if (cellWidthDpFloat > 0f && cellHeightDpFloat > 0f) {
+                            dragController.widgetCellWidthDp = cellWidthDpFloat
+                            dragController.widgetCellHeightDp = cellHeightDpFloat
+                        }
+                    }
+
+                    // Live translucent footprint preview when moving a widget
+                    val widgetMove = dragController.activeWidgetMove
+                    if (widgetMove != null && !widgetMove.isOverRemove && widgetMove.targetPage == page) {
+                        val previewShape = RoundedCornerShape(settings.widgetCornerRadiusDp.dp)
+                        val pad = settings.widgetPaddingDp.dp
+                        val previewColor = if (widgetMove.isValidTarget) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(
+                                    x = cellWidth * widgetMove.targetCol + pad,
+                                    y = cellHeight * widgetMove.targetRow + pad
+                                )
+                                .size(
+                                    width = (cellWidth * widgetMove.item.spanX - pad * 2).coerceAtLeast(32.dp),
+                                    height = (cellHeight * widgetMove.item.spanY - pad * 2).coerceAtLeast(32.dp)
+                                )
+                                .zIndex(30f)
+                                .clip(previewShape)
+                                .background(previewColor.copy(alpha = 0.20f))
+                                .border(
+                                    width = 2.dp,
+                                    color = previewColor.copy(alpha = 0.88f),
+                                    shape = previewShape
+                                )
+                        )
+                    }
 
                     // Crisp drop preview strictly on the active target cell.
                     if (isDragging && page == pagerState.currentPage) {
@@ -409,6 +495,169 @@ fun WorkspaceGrid(
                                     isExternalLongPressed = isLongPressed,
                                     hapticFeedbackEnabled = hapticFeedbackEnabled
                                 )
+                            }
+                        } else if (item.type == ItemType.WIDGET && widgetHostManager != null) {
+                            key(item.id, item.appWidgetId, item.pageIndex) {
+                                val providerInfo = remember(item.appWidgetId) {
+                                    widgetHostManager.getAppWidgetInfo(item.appWidgetId)
+                                }
+                                if (providerInfo != null) {
+                                val isBeingResized = dragController.resizingWidgetId == item.id
+                                val isBeingMoved = widgetMove?.item?.id == item.id
+                                val widgetShape = RoundedCornerShape(settings.widgetCornerRadiusDp.dp)
+                                val padDp = settings.widgetPaddingDp.dp
+
+                                var liveCol by remember(item.id, item.cellX, isBeingResized) { mutableIntStateOf(item.cellX) }
+                                var liveRow by remember(item.id, item.cellY, isBeingResized) { mutableIntStateOf(item.cellY) }
+                                var liveSpanX by remember(item.id, item.spanX, isBeingResized) {
+                                    mutableIntStateOf(item.spanX.coerceAtLeast(1))
+                                }
+                                var liveSpanY by remember(item.id, item.spanY, isBeingResized) {
+                                    mutableIntStateOf(item.spanY.coerceAtLeast(1))
+                                }
+
+                                val renderCol = if (isBeingResized) liveCol else item.cellX
+                                val renderRow = if (isBeingResized) liveRow else item.cellY
+                                val renderSpanX = if (isBeingResized) liveSpanX else item.spanX.coerceAtLeast(1)
+                                val renderSpanY = if (isBeingResized) liveSpanY else item.spanY.coerceAtLeast(1)
+
+                                val innerWidthDp = (cellWidth * renderSpanX - padDp * 2).coerceAtLeast(40.dp)
+                                val innerHeightDp = (cellHeight * renderSpanY - padDp * 2).coerceAtLeast(40.dp)
+
+                                val highlightAlpha by animateFloatAsState(
+                                    targetValue = if (shouldPopIn) 0.9f else 0f,
+                                    animationSpec = tween(durationMillis = 360),
+                                    label = "widgetRevealBorder"
+                                )
+
+                                var widgetRootBounds by remember(item.id) {
+                                    mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+                                }
+                                val latestItem by rememberUpdatedState(item)
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset(
+                                            x = cellWidth * renderCol + padDp,
+                                            y = cellHeight * renderRow + padDp
+                                        )
+                                        .size(width = innerWidthDp, height = innerHeightDp)
+                                        .zIndex(if (isBeingResized) 25f else 5f)
+                                        .onGloballyPositioned { coords ->
+                                            if (coords.isAttached) {
+                                                widgetRootBounds = coords.boundsInRoot()
+                                            }
+                                        }
+                                        .graphicsLayer {
+                                            alpha = if (isBeingMoved) 0.25f else 1f
+                                            scaleX = 1f
+                                            scaleY = 1f
+                                            translationX = 0f
+                                            translationY = 0f
+                                        }
+                                        .clip(widgetShape)
+                                        .then(
+                                            if (highlightAlpha > 0.01f) {
+                                                Modifier.border(
+                                                    width = 2.5.dp,
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = highlightAlpha),
+                                                    shape = widgetShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            val holder = FrameLayout(ctx).apply {
+                                                layoutParams = ViewGroup.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            }
+                                            val hostView = widgetHostManager.getOrCreateHostView(
+                                                activityContext = ctx,
+                                                appWidgetId = item.appWidgetId,
+                                                info = providerInfo
+                                            )
+                                            widgetHostManager.attachHostView(holder, hostView)
+                                            holder.tag = hostView
+                                            holder
+                                        },
+                                        update = { holder ->
+                                            val hostView = widgetHostManager.getOrCreateHostView(
+                                                activityContext = holder.context,
+                                                appWidgetId = item.appWidgetId,
+                                                info = providerInfo
+                                            )
+                                            val reattached = widgetHostManager.attachHostView(holder, hostView)
+                                            holder.tag = hostView
+                                            hostView.onWidgetLongPress = { _, _ ->
+                                                if (dragController.activeDrag == null &&
+                                                    dragController.activeWidgetMove == null &&
+                                                    dragController.resizingWidgetId == null
+                                                ) {
+                                                    dragController.widgetActionContext = WidgetActionContext(
+                                                        item = latestItem,
+                                                        anchorBoundsRoot = widgetRootBounds
+                                                    )
+                                                }
+                                            }
+                                            hostView.notifyWidgetSize(
+                                                widthDp = innerWidthDp.value,
+                                                heightDp = innerHeightDp.value,
+                                                force = reattached
+                                            )
+                                        },
+                                        onRelease = { holder ->
+                                            val cached = holder.tag as? com.example.pixelclonelauncher.data.widgets.LauncherAppWidgetHostView
+                                            widgetHostManager.detachHostViewIfOwned(holder, cached)
+                                            holder.tag = null
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+
+                                if (isBeingResized) {
+                                    val limits = remember(providerInfo, columns, rows, cellWidthDpFloat, cellHeightDpFloat) {
+                                        widgetHostManager.getResizeLimits(
+                                            info = providerInfo,
+                                            maxCols = columns,
+                                            maxRows = rows,
+                                            cellWidthDp = cellWidthDpFloat,
+                                            cellHeightDp = cellHeightDpFloat
+                                        )
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize().zIndex(40f)) {
+                                        WidgetResizeOverlay(
+                                            widget = item,
+                                            allItems = items,
+                                            limits = limits,
+                                            cellWidth = cellWidth,
+                                            cellHeight = cellHeight,
+                                            columns = columns,
+                                            rows = rows,
+                                            cornerRadiusDp = settings.widgetCornerRadiusDp,
+                                            paddingDp = settings.widgetPaddingDp,
+                                            hapticFeedbackEnabled = hapticFeedbackEnabled,
+                                            onLiveBoundsChange = { col, row, sx, sy ->
+                                                liveCol = col
+                                                liveRow = row
+                                                liveSpanX = sx
+                                                liveSpanY = sy
+                                            },
+                                            onCommitBounds = { col, row, sx, sy ->
+                                                liveCol = col
+                                                liveRow = row
+                                                liveSpanX = sx
+                                                liveSpanY = sy
+                                                onWidgetResizeCommit?.invoke(item.id, col, row, sx, sy)
+                                            }
+                                        )
+                                    }
+                                }
+                                }
                             }
                         }
                     }

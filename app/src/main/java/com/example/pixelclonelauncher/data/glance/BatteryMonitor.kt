@@ -92,18 +92,13 @@ class BatteryMonitor(context: Context) {
 
     companion object {
         fun openBatterySettings(context: Context) {
-            val powerUsage = Intent(Intent.ACTION_POWER_USAGE_SUMMARY).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (GlanceIntentLauncher.launchPackageOrIntent(context, Intent(Intent.ACTION_POWER_USAGE_SUMMARY))) {
+                return
             }
-            if (runCatching { context.startActivity(powerUsage) }.isSuccess) return
-            val fallback = Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (GlanceIntentLauncher.launchPackageOrIntent(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))) {
+                return
             }
-            if (runCatching { context.startActivity(fallback) }.isSuccess) return
-            val settingsFallback = Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(settingsFallback) }
+            GlanceIntentLauncher.launchPackageOrIntent(context, Intent(Settings.ACTION_SETTINGS))
         }
     }
 }

@@ -12,6 +12,7 @@ import com.example.pixelclonelauncher.data.glance.TorchMonitor
 import com.example.pixelclonelauncher.data.glance.WeatherRepository
 import com.example.pixelclonelauncher.data.local.LauncherDatabase
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
+import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -75,5 +76,10 @@ class AppContainer(context: Context) {
 
     val hydrationManager by lazy {
         HydrationManager(preferencesDataStore)
+    }
+
+    // Milestone 4A: Android AppWidget Host Manager
+    val widgetHostManager by lazy {
+        WidgetHostManager(appContext)
     }
 }

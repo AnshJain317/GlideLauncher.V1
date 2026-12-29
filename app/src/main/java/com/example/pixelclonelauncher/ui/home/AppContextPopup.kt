@@ -127,6 +127,7 @@ fun AppContextPopup(
     onAddToHomeClick: () -> Unit,
     onPinShortcutClick: (shortcutId: String, label: String) -> Unit,
     onWidgetsClick: (providers: List<AppWidgetProviderInfo>) -> Unit,
+    blurEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val androidContext = LocalContext.current
@@ -164,9 +165,11 @@ fun AppContextPopup(
     val hasWidgets = !isFolder && widgets.isNotEmpty()
     val hasTier2Actions = hasWidgets || showAddToHome
 
-    // Smoothly animated theme-aware surfaces (zero hardcoded dark colors).
+    // Smoothly animated theme-aware surfaces (matches HomeLongPressMenu opacity so bright widgets don't bleed through).
     val surfaceColor by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        targetValue = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (blurEnabled) 0.96f else 0.99f
+        ),
         animationSpec = tween(durationMillis = 200),
         label = "popupSurface"
     )

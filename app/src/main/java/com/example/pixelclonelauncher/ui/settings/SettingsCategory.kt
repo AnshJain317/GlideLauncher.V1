@@ -49,9 +49,8 @@ enum class SettingsCategory(
     ),
     WIDGETS(
         title = "Widgets",
-        subtitle = "Rounded corners, padding & widget picker",
-        iconRes = R.drawable.ic_widgets,
-        milestoneBadge = "M4"
+        subtitle = "Corner rounding, padding & widget picker",
+        iconRes = R.drawable.ic_widgets
     ),
     BACKUP_RESTORE(
         title = "Backup & restore",

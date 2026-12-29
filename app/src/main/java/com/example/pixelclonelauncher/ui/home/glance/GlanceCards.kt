@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,8 +34,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -55,7 +58,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +74,7 @@ import com.example.pixelclonelauncher.data.glance.CalendarGlanceState
 import com.example.pixelclonelauncher.data.glance.DeliveryBrand
 import com.example.pixelclonelauncher.data.glance.DeliveryGlanceState
 import com.example.pixelclonelauncher.data.glance.HydrationGlanceState
+import com.example.pixelclonelauncher.data.glance.LiveMapTileResult
 import com.example.pixelclonelauncher.data.glance.MapsNavigationGlanceState
 import com.example.pixelclonelauncher.data.glance.MusicGlanceState
 import com.example.pixelclonelauncher.data.glance.WeatherGlanceState
@@ -389,6 +395,7 @@ fun GreetingCard(
     model: GlanceCardModel.Greeting,
     currentHour: Int,
     palette: SmartspacePalette,
+    onHeadlineClick: () -> Unit,
     onWeatherClick: () -> Unit,
     onHydrationClick: () -> Unit,
     onBatteryClick: () -> Unit,
@@ -416,7 +423,14 @@ fun GreetingCard(
             ),
             color = palette.primaryText,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onHeadlineClick
+                )
         )
 
         Spacer(modifier = Modifier.height(3.dp))
@@ -525,16 +539,15 @@ fun GreetingCard(
 fun MapsNavigationCard(
     data: MapsNavigationGlanceState,
     palette: SmartspacePalette,
+    liveMapTile: LiveMapTileResult? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
     val interactionSource = remember { MutableInteractionSource() }
+    val previewBitmap = remember(data.previewBitmap) { data.previewBitmap?.asImageBitmap() }
+    val liveTileBitmap = remember(liveMapTile?.bitmap) { liveMapTile?.bitmap?.asImageBitmap() }
     val maneuverBitmap = remember(data.maneuverIcon) { data.maneuverIcon?.asImageBitmap() }
-    val routePrimary = MaterialTheme.colorScheme.primary
-    val mapBase = if (isDark) Color(0xFF1F2A33) else Color(0xFFE7F0EA)
-    val roadColor = if (isDark) Color(0xFF334452) else Color.White
-    val parkColor = if (isDark) Color(0xFF253A31) else Color(0xFFCDE5D2)
+    val mapsGreen = Color(0xFF0F7B58)
     val subtitle = listOfNotNull(
         data.details.takeIf { it.isNotBlank() },
         data.etaText?.takeIf { it.isNotBlank() }
@@ -551,67 +564,130 @@ fun MapsNavigationCard(
                 onClick = onClick
             )
     ) {
-        // M3 Expressive pastel/tonal mini-map card (78dp x 46dp, 18dp rounded)
-        Box(
-            modifier = Modifier
-                .size(width = 78.dp, height = 46.dp)
-                .shadow(elevation = 4.dp, shape = ExpressivePillSquare18, clip = false)
-                .clip(ExpressivePillSquare18)
-                .background(mapBase)
-                .border(0.75.dp, palette.rimBorder, ExpressivePillSquare18)
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                // Soft park block
-                drawRoundRect(
-                    color = parkColor,
-                    topLeft = Offset(w * 0.56f, h * 0.48f),
-                    size = Size(w * 0.36f, h * 0.40f),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f, 10f)
-                )
-
-                // Stylized road grid
-                drawLine(roadColor, Offset(0f, h * 0.30f), Offset(w, h * 0.30f), strokeWidth = 5f)
-                drawLine(roadColor, Offset(w * 0.42f, 0f), Offset(w * 0.42f, h), strokeWidth = 5.5f)
-                drawLine(roadColor, Offset(w * 0.78f, 0f), Offset(w * 0.78f, h * 0.46f), strokeWidth = 3.5f)
-
-                // Smooth rounded S-curve route path with halo
-                val route = Path().apply {
-                    moveTo(w * 0.16f, h * 0.78f)
-                    cubicTo(w * 0.32f, h * 0.78f, w * 0.34f, h * 0.30f, w * 0.56f, h * 0.30f)
-                    lineTo(w * 0.78f, h * 0.30f)
-                }
-                drawPath(
-                    path = route,
-                    color = routePrimary.copy(alpha = 0.28f),
-                    style = Stroke(width = 11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = route,
-                    color = routePrimary,
-                    style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                // Start origin dot & pin dot
-                drawCircle(Color.White, radius = 5.5f, center = Offset(w * 0.16f, h * 0.78f))
-                drawCircle(routePrimary, radius = 3.8f, center = Offset(w * 0.16f, h * 0.78f))
-                drawCircle(Color(0xFFEA4335).copy(alpha = 0.30f), radius = 9.5f, center = Offset(w * 0.78f, h * 0.30f))
-                drawCircle(Color(0xFFEA4335), radius = 5f, center = Offset(w * 0.78f, h * 0.30f))
-            }
-            if (maneuverBitmap != null) {
-                Image(
-                    bitmap = maneuverBitmap,
-                    contentDescription = null,
+        // Priority 1: Real notification picture; Priority 2: Live CartoDB street map tile;
+        // Priority 3: Clean 46dp Google Maps-green M3 Expressive squircle (never a fake route).
+        when {
+            previewBitmap != null -> {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(routePrimary)
-                        .padding(2.dp)
-                )
+                        .size(width = 78.dp, height = 46.dp)
+                        .shadow(elevation = 4.dp, shape = ExpressiveSquircle16, clip = false)
+                        .clip(ExpressiveSquircle16)
+                        .border(0.75.dp, palette.rimBorder, ExpressiveSquircle16)
+                ) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(mapsGreen)
+                            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (maneuverBitmap != null) {
+                            Image(
+                                bitmap = maneuverBitmap,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_navigation),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            liveTileBitmap != null && liveMapTile != null -> {
+                Box(
+                    modifier = Modifier
+                        .size(width = 78.dp, height = 46.dp)
+                        .shadow(elevation = 4.dp, shape = ExpressiveSquircle16, clip = false)
+                        .clip(ExpressiveSquircle16)
+                        .border(0.75.dp, palette.rimBorder, ExpressiveSquircle16)
+                ) {
+                    // Render live street tile cropped smoothly around the user's (fracX, fracY)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val drawSize = size.width * 1.45f
+                        val centerPxX = size.width / 2f
+                        val centerPxY = size.height / 2f
+                        val desiredLeft = centerPxX - (liveMapTile.fracX * drawSize)
+                        val desiredTop = centerPxY - (liveMapTile.fracY * drawSize)
+                        val left = desiredLeft.coerceIn(size.width - drawSize, 0f)
+                        val top = desiredTop.coerceIn(size.height - drawSize, 0f)
+                        drawImage(
+                            image = liveTileBitmap,
+                            dstOffset = androidx.compose.ui.unit.IntOffset(left.toInt(), top.toInt()),
+                            dstSize = androidx.compose.ui.unit.IntSize(drawSize.toInt(), drawSize.toInt())
+                        )
+                        // Glowing blue current-location dot at exact user position inside tile
+                        val dotX = (left + liveMapTile.fracX * drawSize).coerceIn(8f, size.width - 8f)
+                        val dotY = (top + liveMapTile.fracY * drawSize).coerceIn(8f, size.height - 8f)
+                        drawCircle(Color(0xFF1A73E8).copy(alpha = 0.28f), radius = 12f, center = Offset(dotX, dotY))
+                        drawCircle(Color.White, radius = 6.5f, center = Offset(dotX, dotY))
+                        drawCircle(Color(0xFF1A73E8), radius = 4.8f, center = Offset(dotX, dotY))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(mapsGreen)
+                            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (maneuverBitmap != null) {
+                            Image(
+                                bitmap = maneuverBitmap,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_navigation),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                ExpressiveVisualTile(
+                    containerColor = mapsGreen,
+                    palette = palette,
+                    shape = ExpressiveSquircle16,
+                    sizeDp = 46
+                ) {
+                    if (maneuverBitmap != null) {
+                        Image(
+                            bitmap = maneuverBitmap,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_navigation),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -663,12 +739,25 @@ fun TorchOnCard(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
     val tileBg = if (isDark) Color(0xFF4A3800) else Color(0xFFFFE08A)
     val iconFg = if (isDark) Color(0xFFFFD56B) else Color(0xFF5C4300)
+    val triggerTurnOff = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onTurnOff()
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.height(60.dp)
+        modifier = modifier
+            .height(60.dp)
+            .expressivePressScale(interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = triggerTurnOff
+            )
     ) {
         ExpressiveVisualTile(
             containerColor = tileBg,
@@ -709,7 +798,7 @@ fun TorchOnCard(
                 InlineActionPill(
                     label = "Turn off",
                     palette = palette,
-                    onClick = onTurnOff
+                    onClick = triggerTurnOff
                 )
             }
         }
@@ -726,6 +815,7 @@ fun LiveDeliveryCard(
     val interactionSource = remember { MutableInteractionSource() }
     val brandAccent = Color(data.brand.accentColorArgb)
     val badgeContent = if (data.brand == DeliveryBrand.BLINKIT) Color(0xFF211A00) else Color.White
+    val previewBitmap = remember(data.previewBitmap) { data.previewBitmap?.asImageBitmap() }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -738,18 +828,52 @@ fun LiveDeliveryCard(
                 onClick = onClick
             )
     ) {
-        ExpressiveVisualTile(
-            containerColor = brandAccent,
-            palette = palette,
-            shape = ExpressiveSquircle16,
-            sizeDp = 46
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_delivery_bag),
-                contentDescription = null,
-                tint = badgeContent,
-                modifier = Modifier.size(22.dp)
-            )
+        if (previewBitmap != null) {
+            Box(
+                modifier = Modifier
+                    .size(width = 78.dp, height = 46.dp)
+                    .shadow(elevation = 4.dp, shape = ExpressiveSquircle16, clip = false)
+                    .clip(ExpressiveSquircle16)
+                    .border(0.75.dp, palette.rimBorder, ExpressiveSquircle16)
+            ) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(brandAccent)
+                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delivery_bag),
+                        contentDescription = null,
+                        tint = badgeContent,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        } else {
+            ExpressiveVisualTile(
+                containerColor = brandAccent,
+                palette = palette,
+                shape = ExpressiveSquircle16,
+                sizeDp = 46
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delivery_bag),
+                    contentDescription = null,
+                    tint = badgeContent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f, fill = false)) {
@@ -1043,7 +1167,19 @@ fun MusicNowPlayingCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val albumBitmap = remember(data.albumArt) { data.albumArt?.asImageBitmap() }
+    val appIconBitmap = remember(data.appIcon) { data.appIcon?.asImageBitmap() }
     val tileShape = if (albumBitmap != null) ExpressiveSquircle16 else ExpressiveCookie8Shape
+    val secondaryLabel = remember(data.artist, data.appName) {
+        listOfNotNull(
+            data.artist.takeIf { it.isNotBlank() },
+            data.appName.takeIf { it.isNotBlank() }
+        ).joinToString(" • ")
+    }
+    val badgeRingColor = if (palette.useDarkText) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        Color(0xFF1A1E26).copy(alpha = 0.85f)
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1056,26 +1192,59 @@ fun MusicNowPlayingCard(
                 onClick = onBodyClick
             )
     ) {
-        ExpressiveVisualTile(
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            palette = palette,
-            shape = tileShape,
-            sizeDp = 46
-        ) {
-            if (albumBitmap != null) {
-                Image(
-                    bitmap = albumBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    painter = painterResource(R.drawable.ic_music_note),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(22.dp)
-                )
+        Box(modifier = Modifier.size(48.dp)) {
+            ExpressiveVisualTile(
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                palette = palette,
+                shape = tileShape,
+                sizeDp = 46
+            ) {
+                if (albumBitmap != null) {
+                    Image(
+                        bitmap = albumBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_music_note),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            // 18dp circular active media app icon badge anchored at BottomEnd
+            if (appIconBitmap != null || data.appName.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 1.dp, y = 1.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .border(1.5.dp, badgeRingColor, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (appIconBitmap != null) {
+                        Image(
+                            bitmap = appIconBitmap,
+                            contentDescription = data.appName.ifBlank { null },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_music_note),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -1095,9 +1264,9 @@ fun MusicNowPlayingCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (data.artist.isNotBlank()) {
+                if (secondaryLabel.isNotBlank()) {
                     Text(
-                        text = data.artist,
+                        text = secondaryLabel,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = 13.sp,
                             shadow = palette.textShadow
@@ -1106,7 +1275,8 @@ fun MusicNowPlayingCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .widthIn(max = 140.dp)
+                            .weight(1f, fill = false)
+                            .widthIn(max = 165.dp)
                             .padding(end = 4.dp)
                     )
                 }
@@ -1132,11 +1302,13 @@ fun HydrationGlanceCard(
     data: HydrationGlanceState,
     isDue: Boolean,
     palette: SmartspacePalette,
+    onBodyClick: () -> Unit,
     onAddGlass: () -> Unit,
     onSnooze15m: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
+    val interactionSource = remember { MutableInteractionSource() }
     val containerBg = if (isDark) Color(0xFF16324F) else Color(0xFFD3E4FF)
     val dropTint = if (isDark) Color.White else Color(0xFF0A3A6E)
     val waterFillColor = Color(0xFF4EA1FF)
@@ -1151,7 +1323,14 @@ fun HydrationGlanceCard(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.height(60.dp)
+        modifier = modifier
+            .height(60.dp)
+            .expressivePressScale(interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onBodyClick
+            )
     ) {
         ExpressiveVisualTile(
             containerColor = containerBg,
@@ -1466,6 +1645,161 @@ fun WeatherForecastBottomSheet(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickHydrationBottomSheet(
+    data: HydrationGlanceState,
+    onAddGlass: () -> Unit,
+    onUndoGlass: () -> Unit,
+    onSnooze15m: () -> Unit,
+    onResetToday: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val waterBlue = Color(0xFF4EA1FF)
+    val animatedProgress by animateFloatAsState(
+        targetValue = data.progress.coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "hydrationSheetProgress"
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(ExpressiveSquircle16)
+                        .background(waterBlue.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_water_drop),
+                        contentDescription = null,
+                        tint = waterBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hydration",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${data.consumedMl} ml / ${data.goalMl} ml",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "${(animatedProgress * 100f).toInt()}%",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = waterBlue
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                color = waterBlue,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilledTonalButton(
+                    onClick = onAddGlass,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("+1 Glass (+${data.glassSizeMl} ml)", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onUndoGlass,
+                    enabled = data.consumedMl > 0,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text("-1 Undo", maxLines = 1)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onSnooze15m()
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Snooze 15m", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onResetToday,
+                    enabled = data.consumedMl > 0,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Reset Today", maxLines = 1)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenSettings()
+                    }
+                ) {
+                    Text("Hydration Settings")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
         }
     }
 }

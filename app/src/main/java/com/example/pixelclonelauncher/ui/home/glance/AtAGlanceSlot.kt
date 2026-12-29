@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,9 @@ import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
 import com.example.pixelclonelauncher.data.glance.CalendarMonitor
 import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
+import com.example.pixelclonelauncher.data.glance.HydrationManager
+import com.example.pixelclonelauncher.data.glance.LiveMapTileProvider
+import com.example.pixelclonelauncher.data.glance.LiveMapTileResult
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -62,7 +66,10 @@ fun AtAGlanceSlot(
     onRefreshChargeTime: () -> Unit = {},
     onTurnOffTorch: () -> Unit,
     onAddHydrationGlass: () -> Unit,
+    onUndoHydrationGlass: () -> Unit = {},
     onSnoozeHydration15m: () -> Unit,
+    onResetHydrationToday: () -> Unit = {},
+    onOpenHydrationSettings: () -> Unit = {},
     onInteractionActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -83,6 +90,7 @@ fun AtAGlanceSlot(
     var currentHour by remember { mutableIntStateOf(LocalTime.now().hour) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showForecastSheet by remember { mutableStateOf(false) }
+    var showHydrationSheet by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -114,7 +122,7 @@ fun AtAGlanceSlot(
         }
     }
 
-    val demoMusic = remember(demoState) { GlanceLiveBridge.getDemoMusicState() }
+    val demoMusic = remember(demoState, context) { GlanceLiveBridge.getDemoMusicState(context) }
 
     val cards = remember(
         settings,
@@ -146,6 +154,21 @@ fun AtAGlanceSlot(
         )
     }
 
+    // Fetch live CartoDB raster street tile ONLY when Maps Navigation is actively shown
+    // and has no attached notification previewBitmap.
+    val isDarkTheme = isSystemInDarkTheme()
+    val activeMapsCard = remember(cards) {
+        cards.filterIsInstance<GlanceCardModel.MapsNavigation>().firstOrNull()
+    }
+    var liveMapTile by remember { mutableStateOf<LiveMapTileResult?>(null) }
+    LaunchedEffect(activeMapsCard != null, activeMapsCard?.data?.previewBitmap, isDarkTheme) {
+        if (activeMapsCard != null && activeMapsCard.data.previewBitmap == null) {
+            liveMapTile = LiveMapTileProvider.fetchLiveTileForCurrentLocation(context, isDarkTheme)
+        } else {
+            liveMapTile = null
+        }
+    }
+
     var previousUrgentKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val renderCard: @Composable (GlanceCardModel) -> Unit = { card ->
@@ -153,17 +176,15 @@ fun AtAGlanceSlot(
             is GlanceCardModel.MapsNavigation -> MapsNavigationCard(
                 data = card.data,
                 palette = palette,
+                liveMapTile = liveMapTile,
                 onClick = {
-                    val sent = runCatching { card.data.contentIntent?.send() != null }.getOrDefault(false)
-                    if (!sent) {
-                        val launch = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
-                        if (launch != null) {
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(launch) }
-                        } else {
+                    GlanceLiveBridge.openMapsNavigation(
+                        context = context,
+                        nav = card.data,
+                        onFallbackFailed = {
                             Toast.makeText(context, "Demo navigation active", Toast.LENGTH_SHORT).show()
                         }
-                    }
+                    )
                 }
             )
             is GlanceCardModel.TorchOn -> TorchOnCard(
@@ -174,16 +195,17 @@ fun AtAGlanceSlot(
                 data = card.data,
                 palette = palette,
                 onClick = {
-                    val sent = runCatching { card.data.contentIntent?.send() != null }.getOrDefault(false)
-                    if (!sent) {
-                        val launch = context.packageManager.getLaunchIntentForPackage(card.data.packageName)
-                        if (launch != null) {
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(launch) }
-                        } else {
-                            Toast.makeText(context, "Demo ${card.data.brand.displayName} order", Toast.LENGTH_SHORT).show()
+                    GlanceLiveBridge.openDeliveryOrder(
+                        context = context,
+                        order = card.data,
+                        onFallbackFailed = {
+                            Toast.makeText(
+                                context,
+                                "Demo ${card.data.brand.displayName} order",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
-                    }
+                    )
                 }
             )
             is GlanceCardModel.CalendarEvent -> CalendarEventCard(
@@ -202,6 +224,7 @@ fun AtAGlanceSlot(
                 data = card.data,
                 isDue = true,
                 palette = palette,
+                onBodyClick = { showHydrationSheet = true },
                 onAddGlass = onAddHydrationGlass,
                 onSnooze15m = onSnoozeHydration15m
             )
@@ -235,14 +258,16 @@ fun AtAGlanceSlot(
                 model = card,
                 currentHour = currentHour,
                 palette = palette,
+                onHeadlineClick = onDateClick,
                 onWeatherClick = { showForecastSheet = true },
-                onHydrationClick = onAddHydrationGlass,
+                onHydrationClick = { showHydrationSheet = true },
                 onBatteryClick = { BatteryMonitor.openBatterySettings(context) }
             )
             is GlanceCardModel.HydrationProgress -> HydrationGlanceCard(
                 data = card.data,
                 isDue = false,
                 palette = palette,
+                onBodyClick = { showHydrationSheet = true },
                 onAddGlass = onAddHydrationGlass,
                 onSnooze15m = onSnoozeHydration15m
             )
@@ -350,6 +375,21 @@ fun AtAGlanceSlot(
             useFahrenheit = settings.glanceTempUnitFahrenheit,
             onRefresh = onRefreshWeather,
             onDismiss = { showForecastSheet = false }
+        )
+    }
+
+    if (showHydrationSheet) {
+        val liveHydration = remember(settings, nowMillis) {
+            HydrationManager.computeState(settings, nowMillis = nowMillis)
+        }
+        QuickHydrationBottomSheet(
+            data = liveHydration,
+            onAddGlass = onAddHydrationGlass,
+            onUndoGlass = onUndoHydrationGlass,
+            onSnooze15m = onSnoozeHydration15m,
+            onResetToday = onResetHydrationToday,
+            onOpenSettings = onOpenHydrationSettings,
+            onDismiss = { showHydrationSheet = false }
         )
     }
 }

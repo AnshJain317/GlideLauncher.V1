@@ -2,6 +2,8 @@ package com.example.pixelclonelauncher
 
 import android.app.WallpaperColors
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -17,6 +19,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -84,6 +87,9 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -108,15 +114,17 @@ import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.ItemType
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
+import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
+import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.service.LauncherAccessibilityService
 import com.example.pixelclonelauncher.ui.LauncherViewModel
 import com.example.pixelclonelauncher.ui.components.AppIconTile
 import com.example.pixelclonelauncher.ui.drawer.AppDrawerSheet
 import com.example.pixelclonelauncher.ui.home.ActiveDrag
 import com.example.pixelclonelauncher.ui.home.ActiveDragLayer
+import com.example.pixelclonelauncher.ui.home.ActiveWidgetMove
 import com.example.pixelclonelauncher.ui.home.AppContextPopup
 import com.example.pixelclonelauncher.ui.home.AppCustomizeSheet
-import com.example.pixelclonelauncher.ui.home.AppWidgetsBottomSheet
 import com.example.pixelclonelauncher.ui.home.DragSource
 import com.example.pixelclonelauncher.ui.home.DropTarget
 import com.example.pixelclonelauncher.ui.home.FolderIcon
@@ -126,11 +134,13 @@ import com.example.pixelclonelauncher.ui.home.HomeScreen
 import com.example.pixelclonelauncher.ui.home.LongPressContext
 import com.example.pixelclonelauncher.ui.home.PinnedShortcutHelper
 import com.example.pixelclonelauncher.ui.home.SearchIntents
-import com.example.pixelclonelauncher.ui.home.WidgetPickerTarget
 import com.example.pixelclonelauncher.ui.home.rememberLauncherDragController
 import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
+import com.example.pixelclonelauncher.ui.settings.SettingsCategory
 import com.example.pixelclonelauncher.ui.settings.SettingsScreen
 import com.example.pixelclonelauncher.ui.theme.PixelCloneLauncherTheme
+import com.example.pixelclonelauncher.ui.widgets.WidgetActionPopup
+import com.example.pixelclonelauncher.ui.widgets.WidgetPickerSheet
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.function.Consumer
@@ -142,6 +152,32 @@ class MainActivity : ComponentActivity() {
     private var homePressSignal by mutableIntStateOf(0)
     private var isCrossWindowBlurSupported by mutableStateOf(false)
     private var lastAppliedBlurRadiusPx = -1
+
+    private lateinit var widgetHostManager: WidgetHostManager
+    private var activeViewModel: LauncherViewModel? = null
+
+    private var pendingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
+    private var pendingProviderInfo: AppWidgetProviderInfo? = null
+    private var pendingSpanX: Int = 1
+    private var pendingSpanY: Int = 1
+    private var pendingPreferredPage: Int = 0
+    private var pendingGridCols: Int = 4
+    private var pendingGridRows: Int = 5
+
+    private val bindWidgetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val widgetId = pendingWidgetId
+        val info = pendingProviderInfo
+        if (result.resultCode == RESULT_OK &&
+            widgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+            info != null
+        ) {
+            continueAfterWidgetBind(widgetId, info)
+        } else {
+            cancelPendingWidget()
+        }
+    }
 
     private val blurEnabledListener = Consumer<Boolean> { enabled ->
         isCrossWindowBlurSupported = enabled
@@ -166,21 +202,159 @@ class MainActivity : ComponentActivity() {
         }
 
         val appContainer = (application as PixelCloneLauncherApp).appContainer
+        widgetHostManager = appContainer.widgetHostManager
 
         setContent {
             PixelCloneLauncherTheme {
                 val viewModel: LauncherViewModel = viewModel(
                     factory = LauncherViewModel.factory(appContainer)
                 )
+                activeViewModel = viewModel
                 LauncherRoot(
                     viewModel = viewModel,
                     homePressSignal = homePressSignal,
                     isSystemBlurSupported = isCrossWindowBlurSupported,
                     onBlurRadiusChange = ::applyWallpaperBlur,
-                    onSystemBarAppearanceChange = ::applySystemBarAppearance
+                    onSystemBarAppearanceChange = ::applySystemBarAppearance,
+                    onRequestAddWidget = { info, page, cols, rows, cellWDp, cellHDp ->
+                        startAddWidgetFlow(info, page, cols, rows, cellWDp, cellHDp)
+                    },
+                    onRequestReconfigureWidget = { appWidgetId ->
+                        val launched = widgetHostManager.reconfigureWidget(this, appWidgetId)
+                        if (!launched) {
+                            Toast.makeText(this, R.string.action_unavailable, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        widgetHostManager.startListening()
+    }
+
+    override fun onStop() {
+        widgetHostManager.stopListening()
+        super.onStop()
+    }
+
+    @Deprecated("Required for AppWidgetHost.startAppWidgetConfigureActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == WidgetHostManager.REQUEST_CONFIGURE_WIDGET) {
+            val widgetId = pendingWidgetId
+            val info = pendingProviderInfo
+            if (resultCode == RESULT_OK &&
+                widgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+                info != null
+            ) {
+                commitPendingWidget(widgetId, info)
+            } else {
+                cancelPendingWidget()
+            }
+        }
+    }
+
+    private fun startAddWidgetFlow(
+        info: AppWidgetProviderInfo,
+        preferredPage: Int,
+        cols: Int,
+        rows: Int,
+        cellWidthDp: Float,
+        cellHeightDp: Float
+    ) {
+        val widgetId = widgetHostManager.allocateWidgetId()
+        if (widgetId < 0) {
+            Toast.makeText(this, "Unable to allocate widget", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val (spanX, spanY) = widgetHostManager.computeInitialSpan(
+            info = info,
+            maxCols = cols,
+            maxRows = rows,
+            cellWidthDp = cellWidthDp,
+            cellHeightDp = cellHeightDp
+        )
+        val options = widgetHostManager.buildSizeOptions(
+            widthDp = cellWidthDp * spanX,
+            heightDp = cellHeightDp * spanY
+        )
+
+        pendingWidgetId = widgetId
+        pendingProviderInfo = info
+        pendingSpanX = spanX
+        pendingSpanY = spanY
+        pendingPreferredPage = preferredPage
+        pendingGridCols = cols
+        pendingGridRows = rows
+
+        val bound = widgetHostManager.tryBindWidget(widgetId, info, options)
+        if (bound) {
+            continueAfterWidgetBind(widgetId, info)
+        } else {
+            runCatching {
+                bindWidgetLauncher.launch(widgetHostManager.buildBindIntent(widgetId, info, options))
+            }.onFailure {
+                cancelPendingWidget()
+                Toast.makeText(this, "Unable to bind widget", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun continueAfterWidgetBind(widgetId: Int, info: AppWidgetProviderInfo) {
+        if (widgetHostManager.isConfigurationRequired(info)) {
+            val launched = widgetHostManager.launchConfigureActivity(
+                activity = this,
+                appWidgetId = widgetId,
+                requestCode = WidgetHostManager.REQUEST_CONFIGURE_WIDGET
+            )
+            if (!launched) {
+                cancelPendingWidget()
+                Toast.makeText(this, "Widget configuration unavailable", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            commitPendingWidget(widgetId, info)
+        }
+    }
+
+    private fun commitPendingWidget(widgetId: Int, info: AppWidgetProviderInfo) {
+        val vm = activeViewModel
+        val spanX = pendingSpanX
+        val spanY = pendingSpanY
+        val page = pendingPreferredPage
+        val cols = pendingGridCols
+        val rows = pendingGridRows
+        clearPendingWidgetState()
+        if (vm != null) {
+            vm.addWidgetToHome(
+                appWidgetId = widgetId,
+                providerComponent = info.provider.flattenToString(),
+                packageName = info.provider.packageName,
+                spanX = spanX,
+                spanY = spanY,
+                preferredPage = page,
+                columns = cols,
+                rows = rows
+            )
+        } else {
+            widgetHostManager.deleteWidgetId(widgetId)
+        }
+    }
+
+    private fun cancelPendingWidget() {
+        val widgetId = pendingWidgetId
+        clearPendingWidgetState()
+        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            widgetHostManager.deleteWidgetId(widgetId)
+        }
+    }
+
+    private fun clearPendingWidgetState() {
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        pendingProviderInfo = null
     }
 
     override fun onDestroy() {
@@ -235,7 +409,9 @@ private fun LauncherRoot(
     homePressSignal: Int,
     isSystemBlurSupported: Boolean,
     onBlurRadiusChange: (Int) -> Unit,
-    onSystemBarAppearanceChange: (useLightIcons: Boolean) -> Unit
+    onSystemBarAppearanceChange: (useLightIcons: Boolean) -> Unit,
+    onRequestAddWidget: (AppWidgetProviderInfo, preferredPage: Int, cols: Int, rows: Int, cellWidthDp: Float, cellHeightDp: Float) -> Unit,
+    onRequestReconfigureWidget: (appWidgetId: Int) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val homeRevealEvent by viewModel.homeRevealEvent.collectAsStateWithLifecycle()
@@ -255,8 +431,12 @@ private fun LauncherRoot(
     var focusSearchOnOpen by remember { mutableStateOf(false) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsInitialCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var showLockAccessibilityDialog by remember { mutableStateOf(false) }
-    var widgetPickerTarget by remember { mutableStateOf<WidgetPickerTarget?>(null) }
+    var showWidgetPicker by remember { mutableStateOf(false) }
+    var widgetPickerFilterPkg by remember { mutableStateOf<String?>(null) }
+    var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
+    var currentWorkspacePage by remember { mutableIntStateOf(0) }
 
     // Milestone 3: Start/stop lifecycle-aware At a Glance monitors cleanly
     val latestSettings by rememberUpdatedState(uiState.settings)
@@ -273,6 +453,7 @@ private fun LauncherRoot(
                 viewModel.alarmMonitor.refresh(latestSettings.alarmShowWindowHours)
                 viewModel.batteryMonitor.refreshChargeTime()
                 viewModel.calendarMonitor.start { viewModel.refreshCalendarNow() }
+                viewModel.pruneOrphanedWidgets()
                 LauncherNotificationListenerService.requestRebindIfEnabled(context)
                 scope.launch {
                     viewModel.hydrationManager.checkDateRollover()
@@ -557,7 +738,9 @@ private fun LauncherRoot(
         if (homePressSignal > 0) {
             showHomeMenu = false
             showSettings = false
-            widgetPickerTarget = null
+            showWidgetPicker = false
+            widgetPickerFilterPkg = null
+            widgetPickerFilterLabel = null
             dragController.clearDrag()
             dragController.dismissOverlays()
             if (isDrawerOpenOrOpening) {
@@ -568,13 +751,23 @@ private fun LauncherRoot(
 
     BackHandler(
         enabled = showHomeMenu ||
-            widgetPickerTarget != null ||
+            showWidgetPicker ||
+            dragController.widgetActionContext != null ||
+            dragController.resizingWidgetId != null ||
+            dragController.activeWidgetMove != null ||
             dragController.longPressContext != null ||
             dragController.openFolderId != null ||
             (!showSettings && isDrawerOpenOrOpening)
     ) {
         when {
-            widgetPickerTarget != null -> widgetPickerTarget = null
+            showWidgetPicker -> {
+                showWidgetPicker = false
+                widgetPickerFilterPkg = null
+                widgetPickerFilterLabel = null
+            }
+            dragController.activeWidgetMove != null -> dragController.activeWidgetMove = null
+            dragController.resizingWidgetId != null -> dragController.resizingWidgetId = null
+            dragController.widgetActionContext != null -> dragController.widgetActionContext = null
             dragController.longPressContext != null -> dragController.longPressContext = null
             dragController.openFolderId != null -> dragController.openFolderId = null
             showHomeMenu -> showHomeMenu = false
@@ -642,7 +835,11 @@ private fun LauncherRoot(
 
         val homeDragEnabled = !showHomeMenu &&
             !showSettings &&
+            !showWidgetPicker &&
             !dragController.isDragging &&
+            dragController.widgetActionContext == null &&
+            dragController.resizingWidgetId == null &&
+            dragController.activeWidgetMove == null &&
             dragController.longPressContext == null &&
             dragController.openFolderId == null &&
             dragController.customizeItem == null
@@ -704,7 +901,10 @@ private fun LauncherRoot(
                         val activeLayer = when {
                             latestShowSettings ||
                                 latestShowHomeMenu ||
-                                widgetPickerTarget != null ||
+                                showWidgetPicker ||
+                                dragController.widgetActionContext != null ||
+                                dragController.resizingWidgetId != null ||
+                                dragController.activeWidgetMove != null ||
                                 dragController.customizeItem != null ||
                                 dragController.longPressContext != null -> ActiveDragLayer.BLOCKED
                             dragController.openFolderId != null -> ActiveDragLayer.FOLDER
@@ -851,6 +1051,19 @@ private fun LauncherRoot(
                 searchBarProvider = uiState.settings.searchBarProvider,
                 settings = uiState.settings,
                 dragController = dragController,
+                widgetHostManager = viewModel.widgetHostManager,
+                onWidgetResizeCommit = { itemId, col, row, sx, sy ->
+                    viewModel.resizeWidgetItem(
+                        itemId = itemId,
+                        newCol = col,
+                        newRow = row,
+                        newSpanX = sx,
+                        newSpanY = sy,
+                        columns = uiState.settings.homeGridColumns,
+                        rows = uiState.settings.homeGridRows
+                    )
+                },
+                onCurrentPageChange = { currentWorkspacePage = it },
                 folderShape = uiState.settings.folderShape,
                 hideHomeAppLabels = uiState.settings.hideHomeAppLabels,
                 iconSizeScale = uiState.settings.iconSizeScale,
@@ -878,7 +1091,13 @@ private fun LauncherRoot(
                 onRefreshChargeTime = { viewModel.batteryMonitor.refreshChargeTime() },
                 onTurnOffTorch = { viewModel.turnOffTorchOrDemo() },
                 onAddHydrationGlass = { viewModel.logHydrationGlass() },
+                onUndoHydrationGlass = { viewModel.undoHydrationGlass() },
                 onSnoozeHydration15m = { viewModel.snoozeHydration15Min() },
+                onResetHydrationToday = { viewModel.resetHydrationToday() },
+                onOpenHydrationSettings = {
+                    settingsInitialCategory = SettingsCategory.AT_A_GLANCE
+                    showSettings = true
+                },
                 onEmptySpaceLongPress = { showHomeMenu = true },
                 onEmptySpaceDoubleTap = {
                     when (uiState.settings.doubleTapGesture) {
@@ -1127,24 +1346,226 @@ private fun LauncherRoot(
                         val pkg = activeLongPress.packageName
                         val appLabel = activeLongPress.app?.label ?: pkg.orEmpty()
                         if (!pkg.isNullOrBlank() && providers.isNotEmpty()) {
-                            widgetPickerTarget = WidgetPickerTarget(
-                                appLabel = appLabel,
-                                packageName = pkg,
-                                providers = providers
-                            )
+                            widgetPickerFilterPkg = pkg
+                            widgetPickerFilterLabel = appLabel
+                            showWidgetPicker = true
                         }
                         dragController.longPressContext = null
                     },
+                    blurEnabled = blurActive,
                     modifier = Modifier.zIndex(85f)
                 )
             }
 
-            // 4b. Themed Per-App Widgets Bottom Sheet (ready for Milestone 4 widget hosting)
-            widgetPickerTarget?.let { target ->
-                AppWidgetsBottomSheet(
-                    target = target,
-                    onDismissRequest = { widgetPickerTarget = null }
+            // 4b. Stock Android 17 Searchable Grouped Widget Picker
+            if (showWidgetPicker) {
+                WidgetPickerSheet(
+                    gridColumns = uiState.settings.homeGridColumns,
+                    gridRows = uiState.settings.homeGridRows,
+                    initialPackageFilter = widgetPickerFilterPkg,
+                    initialAppLabel = widgetPickerFilterLabel,
+                    onWidgetSelected = { info ->
+                        val targetPage = currentWorkspacePage
+                        showWidgetPicker = false
+                        widgetPickerFilterPkg = null
+                        widgetPickerFilterLabel = null
+                        if (isDrawerOpenOrOpening) {
+                            closeDrawer(clearQuery = true, immediate = true)
+                        }
+                        onRequestAddWidget(
+                            info,
+                            targetPage,
+                            uiState.settings.homeGridColumns,
+                            uiState.settings.homeGridRows,
+                            dragController.widgetCellWidthDp,
+                            dragController.widgetCellHeightDp
+                        )
+                    },
+                    onDismissRequest = {
+                        showWidgetPicker = false
+                        widgetPickerFilterPkg = null
+                        widgetPickerFilterLabel = null
+                    }
                 )
+            }
+
+            // 4c. Placed Widget Long-Press Action Menu (Resize / Configure / Move / Remove)
+            val activeWidgetCtx = dragController.widgetActionContext
+            if (activeWidgetCtx != null) {
+                val info = remember(activeWidgetCtx.item.appWidgetId) {
+                    viewModel.widgetHostManager.getAppWidgetInfo(activeWidgetCtx.item.appWidgetId)
+                }
+                val canResize = info != null && viewModel.widgetHostManager.getResizeLimits(
+                    info = info,
+                    maxCols = uiState.settings.homeGridColumns,
+                    maxRows = uiState.settings.homeGridRows,
+                    cellWidthDp = dragController.widgetCellWidthDp,
+                    cellHeightDp = dragController.widgetCellHeightDp
+                ).isResizable
+                val canReconfigure = info != null && viewModel.widgetHostManager.isReconfigurable(info)
+
+                WidgetActionPopup(
+                    anchorBoundsRoot = activeWidgetCtx.anchorBoundsRoot,
+                    canResize = canResize && !uiState.settings.lockDesktopLayout,
+                    canReconfigure = canReconfigure,
+                    onResizeClick = {
+                        dragController.widgetActionContext = null
+                        dragController.resizingWidgetId = activeWidgetCtx.item.id
+                    },
+                    onConfigureClick = {
+                        dragController.widgetActionContext = null
+                        onRequestReconfigureWidget(activeWidgetCtx.item.appWidgetId)
+                    },
+                    onMoveClick = {
+                        dragController.widgetActionContext = null
+                        if (uiState.settings.lockDesktopLayout) {
+                            Toast.makeText(context, "Desktop layout is locked", Toast.LENGTH_SHORT).show()
+                        } else {
+                            dragController.activeWidgetMove = ActiveWidgetMove(
+                                item = activeWidgetCtx.item,
+                                targetPage = activeWidgetCtx.item.pageIndex,
+                                targetCol = activeWidgetCtx.item.cellX,
+                                targetRow = activeWidgetCtx.item.cellY,
+                                isValidTarget = true
+                            )
+                        }
+                    },
+                    onRemoveClick = {
+                        dragController.widgetActionContext = null
+                        if (uiState.settings.lockDesktopLayout) {
+                            Toast.makeText(context, "Desktop layout is locked", Toast.LENGTH_SHORT).show()
+                        } else {
+                            viewModel.removeWorkspaceItem(activeWidgetCtx.item)
+                        }
+                    },
+                    onDismiss = { dragController.widgetActionContext = null },
+                    blurEnabled = blurActive,
+                    modifier = Modifier.zIndex(86f)
+                )
+            }
+
+            // 4d. Widget Move Mode Interactive Drag Overlay
+            val widgetMove = dragController.activeWidgetMove
+            if (widgetMove != null) {
+                val latestItems by rememberUpdatedState(uiState.workspaceItems)
+                val latestCols by rememberUpdatedState(uiState.settings.homeGridColumns)
+                val latestRows by rememberUpdatedState(uiState.settings.homeGridRows)
+                val latestMove by rememberUpdatedState(widgetMove)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(88f)
+                        .pointerInput(widgetMove.item.id) {
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    dragController.activeWidgetMove = latestMove.copy(
+                                        pointerRoot = startOffset
+                                    )
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val pt = change.position
+                                    val move = latestMove
+                                    val overRemove = dragController.removeBoundsRoot
+                                        ?.inflate(28f)
+                                        ?.contains(pt) == true
+                                    val activePage = dragController.activeScrollTargetPage
+                                        ?: dragController.currentWorkspacePage
+                                    if (overRemove) {
+                                        dragController.activeWidgetMove = move.copy(
+                                            pointerRoot = pt,
+                                            isOverRemove = true
+                                        )
+                                    } else {
+                                        val snapped = dragController.computeWidgetDropCell(
+                                            pointRoot = pt,
+                                            page = activePage,
+                                            spanX = move.item.spanX,
+                                            spanY = move.item.spanY
+                                        )
+                                        if (snapped != null) {
+                                            val valid = WorkspaceGridOccupancy.canPlaceSpan(
+                                                items = latestItems,
+                                                page = activePage,
+                                                col = snapped.first,
+                                                row = snapped.second,
+                                                spanX = move.item.spanX,
+                                                spanY = move.item.spanY,
+                                                maxCols = latestCols,
+                                                maxRows = latestRows,
+                                                excludeItemId = move.item.id
+                                            )
+                                            dragController.activeWidgetMove = move.copy(
+                                                pointerRoot = pt,
+                                                targetPage = activePage,
+                                                targetCol = snapped.first,
+                                                targetRow = snapped.second,
+                                                isValidTarget = valid,
+                                                isOverRemove = false
+                                            )
+                                        } else {
+                                            dragController.activeWidgetMove = move.copy(
+                                                pointerRoot = pt,
+                                                targetPage = activePage,
+                                                isOverRemove = false
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    val finalMove = latestMove
+                                    if (finalMove.isOverRemove) {
+                                        viewModel.removeWorkspaceItem(finalMove.item)
+                                    } else if (finalMove.isValidTarget) {
+                                        viewModel.moveWidgetItem(
+                                            item = finalMove.item,
+                                            targetPage = finalMove.targetPage,
+                                            targetCol = finalMove.targetCol,
+                                            targetRow = finalMove.targetRow,
+                                            columns = latestCols,
+                                            rows = latestRows
+                                        )
+                                    }
+                                    dragController.activeWidgetMove = null
+                                },
+                                onDragCancel = {
+                                    dragController.activeWidgetMove = null
+                                }
+                            )
+                        }
+                ) {
+                    // Bottom helper pill with Cancel / Done button
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 104.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .border(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Drag widget to move (${widgetMove.item.spanX} × ${widgetMove.item.spanY})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { dragController.activeWidgetMove = null }
+                        )
+                    }
+                }
             }
 
             // 5. Per-item Customize Bottom Sheet
@@ -1175,9 +1596,14 @@ private fun LauncherRoot(
                 onDismiss = { showHomeMenu = false },
                 onWallpaperClick = { SearchIntents.openWallpaperPicker(context) },
                 onWidgetsClick = {
-                    Toast.makeText(context, R.string.widgets_coming_soon, Toast.LENGTH_SHORT).show()
+                    widgetPickerFilterPkg = null
+                    widgetPickerFilterLabel = null
+                    showWidgetPicker = true
                 },
-                onHomeSettingsClick = { showSettings = true }
+                onHomeSettingsClick = {
+                    settingsInitialCategory = null
+                    showSettings = true
+                }
             )
 
             // 7. Settings Hub
@@ -1195,7 +1621,11 @@ private fun LauncherRoot(
                 SettingsScreen(
                     settings = uiState.settings,
                     isSystemBlurSupported = isSystemBlurSupported,
-                    onBack = { showSettings = false },
+                    initialCategory = settingsInitialCategory,
+                    onBack = {
+                        showSettings = false
+                        settingsInitialCategory = null
+                    },
                     onSetEnableBlur = viewModel::setEnableBackgroundBlur,
                     onSetDrawerBlurRadiusPx = viewModel::setDrawerBlurRadiusPx,
                     onSetDrawerOpacity = viewModel::setDrawerSheetOpacity,
@@ -1220,6 +1650,14 @@ private fun LauncherRoot(
                     onSetFolderShape = viewModel::setFolderShape,
                     onSetFolderInnerGrid = viewModel::setFolderInnerGrid,
                     onSetFolderBlurEnabled = viewModel::setFolderBlurEnabled,
+                    onSetWidgetCornerRadiusDp = viewModel::setWidgetCornerRadiusDp,
+                    onSetWidgetPaddingDp = viewModel::setWidgetPaddingDp,
+                    onOpenWidgetPicker = {
+                        showSettings = false
+                        widgetPickerFilterPkg = null
+                        widgetPickerFilterLabel = null
+                        showWidgetPicker = true
+                    },
                     onSetHapticFeedbackEnabled = viewModel::setHapticFeedbackEnabled,
                     onSetStatusBarIconTint = viewModel::setStatusBarIconTint,
                     glanceActions = remember(viewModel, context) {
@@ -1320,8 +1758,9 @@ private fun LauncherRoot(
             )
 
             // 8a. Top "Remove" Pill — LAST child inside root Box (never clipped!)
-            val showRemovePill = dragController.isDragging &&
-                dragController.activeDrag?.source != DragSource.DRAWER
+            val showRemovePill = (dragController.isDragging &&
+                dragController.activeDrag?.source != DragSource.DRAWER) ||
+                dragController.activeWidgetMove != null
             AnimatedVisibility(
                 visible = showRemovePill,
                 enter = slideInVertically(
@@ -1343,7 +1782,8 @@ private fun LauncherRoot(
                         dragController.removeBoundsRoot = null
                     }
                 }
-                val isHovered = dragController.isRemoveHovered()
+                val isHovered = dragController.isRemoveHovered() ||
+                    dragController.activeWidgetMove?.isOverRemove == true
                 val pillBaseColor by animateColorAsState(
                     targetValue = if (isHovered) {
                         MaterialTheme.colorScheme.error
