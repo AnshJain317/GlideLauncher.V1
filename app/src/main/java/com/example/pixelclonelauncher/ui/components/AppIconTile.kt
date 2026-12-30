@@ -111,7 +111,7 @@ fun AppIconTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enableClick) 0.90f else 1f,
+        targetValue = if (isPressed && enableClick) 0.92f else 1f,
         animationSpec = motion.pressSpring(),
         label = "appIconPressScale"
     )

@@ -6,10 +6,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -48,10 +51,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
@@ -60,17 +67,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import android.os.LocaleList
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,9 +89,12 @@ import com.example.pixelclonelauncher.data.glance.CalendarGlanceState
 import com.example.pixelclonelauncher.data.glance.ClockTimerGlanceState
 import com.example.pixelclonelauncher.data.glance.DeliveryBrand
 import com.example.pixelclonelauncher.data.glance.DeliveryGlanceState
+import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
 import com.example.pixelclonelauncher.data.glance.HydrationGlanceState
 import com.example.pixelclonelauncher.data.glance.LiveMapTileResult
 import com.example.pixelclonelauncher.data.glance.MapsNavigationGlanceState
+import com.example.pixelclonelauncher.data.glance.MediaBadgeVisual
+import com.example.pixelclonelauncher.data.glance.MediaControlDispatcher
 import com.example.pixelclonelauncher.data.glance.MusicGlanceState
 import com.example.pixelclonelauncher.data.glance.WeatherGlanceState
 import com.example.pixelclonelauncher.data.glance.WmoWeatherMapper
@@ -128,6 +137,18 @@ private val ExpressivePillSquare18 = RoundedCornerShape(18.dp)
 internal val SmartspaceSlotHeight = 58.dp
 private val SmartspaceHorizontalPadding = 4.dp
 private val SmartspaceIconToTextGap = 12.dp
+
+// Borderless Option 2 Music Widget constants (shared with unit tests)
+internal const val MUSIC_TITLE_MAX_WIDTH_DP = 135
+internal const val MUSIC_MARQUEE_VELOCITY_DP = 36
+internal const val MUSIC_MARQUEE_INITIAL_DELAY_MS = 1000
+internal const val MUSIC_MARQUEE_REPEAT_DELAY_MS = 1200
+internal const val MUSIC_MARQUEE_SPACING_FRACTION = 1f
+internal const val MUSIC_ALBUM_ART_SIZE_DP = 34
+internal const val MUSIC_ART_CONTAINER_SIZE_DP = 38
+internal const val MUSIC_APP_BADGE_SIZE_DP = 15
+internal const val MUSIC_CONTROL_TOUCH_TARGET_DP = 36
+internal const val MUSIC_CONTROL_ICON_SIZE_DP = 22
 
 @Immutable
 data class SmartspacePalette(
@@ -1178,132 +1199,322 @@ fun MusicNowPlayingCard(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val bodyInteraction = remember { MutableInteractionSource() }
     val albumBitmap = remember(data.albumArt) { data.albumArt?.asImageBitmap() }
-    val pillBg = palette.chipContainerColor()
-    val pillFg = palette.chipContentColor()
-    val pillBorder = palette.chipBorderColor()
-    val titleFontSize = if (data.title.length > 18) 11.sp else 13.sp
+    val resolvedAppIconBitmap = remember(data.packageName, data.appIcon) {
+        data.appIcon ?: if (data.packageName.isNotBlank()) {
+            GlanceLiveBridge.resolveAppInfo(context, data.packageName).second
+        } else {
+            null
+        }
+    }
+    val appIconImage = remember(resolvedAppIconBitmap) { resolvedAppIconBitmap?.asImageBitmap() }
+    val smallIconImage = remember(data.fallbackSmallIcon) { data.fallbackSmallIcon?.asImageBitmap() }
+    val badgeVisual = remember(appIconImage != null, smallIconImage != null) {
+        MediaControlDispatcher.resolveBadgeVisual(
+            hasAppIcon = appIconImage != null,
+            hasNotificationSmallIcon = smallIconImage != null
+        )
+    }
 
+    val musicShadow = remember(palette.useDarkText) {
+        if (palette.useDarkText) {
+            Shadow(
+                color = Color.White.copy(alpha = 0.28f),
+                offset = Offset(0f, 1f),
+                blurRadius = 3f
+            )
+        } else {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.45f),
+                offset = Offset(0f, 1.5f),
+                blurRadius = 4f
+            )
+        }
+    }
+    val titleColor = if (palette.useDarkText) palette.primaryText else Color.White
+    val artistColor = if (palette.useDarkText) {
+        palette.secondaryText.copy(alpha = 0.78f)
+    } else {
+        Color.White.copy(alpha = 0.78f)
+    }
+    val iconShadowColor = if (palette.useDarkText) {
+        Color.White.copy(alpha = 0.25f)
+    } else {
+        Color.Black.copy(alpha = 0.45f)
+    }
+    val hasArtist = data.artist.isNotBlank()
+    val maxTitleWidthPx = with(LocalDensity.current) { MUSIC_TITLE_MAX_WIDTH_DP.dp.toPx() }
+    var titleMayOverflow by remember(data.title) { mutableStateOf(false) }
+
+    // Borderless Option 2 layout: strictly compact left-aligned footprint.
+    // Split into two SIBLING regions so Play/Pause & Next NEVER sit inside the open-app clickable.
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
-            .wrapContentWidth()
-            .widthIn(max = 240.dp)
-            .height(46.dp)
-            .expressivePressScale(bodyInteraction)
-            .clip(RoundedCornerShape(50))
-            .background(pillBg)
-            .border(0.75.dp, pillBorder, RoundedCornerShape(50))
-            .clickable(
-                interactionSource = bodyInteraction,
-                indication = null,
-                onClick = onBodyClick
-            )
-            .padding(start = 8.dp, end = 4.dp)
+            .wrapContentWidth(Alignment.Start)
+            .height(SmartspaceSlotHeight)
+            .padding(start = SmartspaceHorizontalPadding)
     ) {
-        // Compact rounded album art thumbnail (28dp)
-        Box(
+        // Region 1: Open playing app ([Album Art + App Badge] + [135.dp Marquee Title/Artist])
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.tertiaryContainer),
-            contentAlignment = Alignment.Center
+                .wrapContentWidth(Alignment.Start)
+                .expressivePressScale(bodyInteraction)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = bodyInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onBodyClick
+                )
+                .padding(vertical = 4.dp)
         ) {
-            if (albumBitmap != null) {
-                Image(
-                    bitmap = albumBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    painter = painterResource(R.drawable.ic_music_note),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(16.dp)
-                )
+            Box(
+                modifier = Modifier.size(MUSIC_ART_CONTAINER_SIZE_DP.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(MUSIC_ALBUM_ART_SIZE_DP.dp)
+                        .shadow(elevation = 3.dp, shape = RoundedCornerShape(8.dp), clip = false)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (albumBitmap != null) Color.Black.copy(alpha = 0.25f)
+                            else Color.Black.copy(alpha = 0.35f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (albumBitmap != null) {
+                        Image(
+                            bitmap = albumBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        when (badgeVisual) {
+                            MediaBadgeVisual.APP_ICON -> appIconImage?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            MediaBadgeVisual.NOTIFICATION_SMALL_ICON -> smallIconImage?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            MediaBadgeVisual.MUSIC_NOTE_VECTOR -> Icon(
+                                painter = painterResource(R.drawable.ic_music_note),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Dynamic playing app badge overlay ONLY when album art is present (never duplicate)
+                if (albumBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(MUSIC_APP_BADGE_SIZE_DP.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1A1C1E))
+                            .border(1.dp, Color.Black.copy(alpha = 0.65f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (badgeVisual) {
+                            MediaBadgeVisual.APP_ICON -> appIconImage?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                )
+                            }
+                            MediaBadgeVisual.NOTIFICATION_SMALL_ICON -> smallIconImage?.let {
+                                Image(
+                                    bitmap = it,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                            }
+                            MediaBadgeVisual.MUSIC_NOTE_VECTOR -> Icon(
+                                painter = painterResource(R.drawable.ic_music_note),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.widthIn(max = MUSIC_TITLE_MAX_WIDTH_DP.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = MUSIC_TITLE_MAX_WIDTH_DP.dp)
+                        .graphicsLayer {
+                            compositingStrategy = if (titleMayOverflow) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            if (titleMayOverflow && size.width > 0f) {
+                                val fadeWidth = 10.dp.toPx().coerceAtMost(size.width * 0.14f)
+                                val frac = (fadeWidth / size.width).coerceIn(0.01f, 0.2f)
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        0f to Color.Transparent,
+                                        frac to Color.Black,
+                                        (1f - frac) to Color.Black,
+                                        1f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                        }
+                ) {
+                    Text(
+                        text = data.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.5.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            shadow = musicShadow
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        onTextLayout = { result ->
+                            val overflows = result.didOverflowWidth ||
+                                result.hasVisualOverflow ||
+                                result.multiParagraph.width > maxTitleWidthPx + 0.5f ||
+                                result.size.width > maxTitleWidthPx + 0.5f
+                            if (overflows != titleMayOverflow) {
+                                titleMayOverflow = overflows
+                            }
+                        },
+                        modifier = Modifier.basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            animationMode = MarqueeAnimationMode.Immediately,
+                            repeatDelayMillis = MUSIC_MARQUEE_REPEAT_DELAY_MS,
+                            initialDelayMillis = MUSIC_MARQUEE_INITIAL_DELAY_MS,
+                            spacing = MarqueeSpacing.fractionOfContainer(MUSIC_MARQUEE_SPACING_FRACTION),
+                            velocity = MUSIC_MARQUEE_VELOCITY_DP.dp
+                        )
+                    )
+                }
+
+                if (hasArtist) {
+                    Text(
+                        text = data.artist,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.Normal,
+                            shadow = musicShadow
+                        ),
+                        color = artistColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = MUSIC_TITLE_MAX_WIDTH_DP.dp)
+                    )
+                }
             }
         }
 
-        // Fixed-cap song title with smooth marquee for long names
-        Text(
-            text = data.title,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = titleFontSize,
-                fontWeight = FontWeight.Medium
-            ),
-            color = pillFg,
-            maxLines = 1,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(horizontal = 2.dp)
-                .basicMarquee()
-        )
+        Spacer(modifier = Modifier.width(6.dp))
 
-        // Pinned Play/Pause & Next controls consuming pointer events cleanly
-        MediaPillControlButton(
-            iconRes = if (data.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-            contentDescription = if (data.isPlaying) "Pause" else "Play",
-            tint = pillFg,
-            onClick = onTogglePlayPause
-        )
-        MediaPillControlButton(
-            iconRes = R.drawable.ic_skip_next,
-            contentDescription = "Next track",
-            tint = pillFg,
-            onClick = onSkipNext
-        )
+        // Region 2: Standalone borderless sibling controls (OUTSIDE open-app clickable)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            BorderlessMediaControlButton(
+                iconRes = if (data.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                contentDescription = if (data.isPlaying) "Pause" else "Play",
+                tint = titleColor,
+                shadowColor = iconShadowColor,
+                onClick = onTogglePlayPause
+            )
+            BorderlessMediaControlButton(
+                iconRes = R.drawable.ic_skip_next,
+                contentDescription = "Next track",
+                tint = titleColor,
+                shadowColor = iconShadowColor,
+                onClick = onSkipNext
+            )
+        }
     }
 }
 
 @Composable
-private fun MediaPillControlButton(
+private fun BorderlessMediaControlButton(
     @DrawableRes iconRes: Int,
     contentDescription: String,
     tint: Color,
+    shadowColor: Color,
     onClick: () -> Unit
 ) {
-    var isPressed by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1200f),
-        label = "mediaBtnScale"
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 1100f),
+        label = "mediaControlScale"
     )
-    val latestOnClick by androidx.compose.runtime.rememberUpdatedState(onClick)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(32.dp)
+            .size(MUSIC_CONTROL_TOUCH_TARGET_DP.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(CircleShape)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    isPressed = true
-                    try {
-                        val up = waitForUpOrCancellation()
-                        if (up != null) {
-                            up.consume()
-                            latestOnClick()
-                        }
-                    } finally {
-                        isPressed = false
-                    }
-                }
-            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 18.dp, color = tint),
+                role = Role.Button,
+                onClick = onClick
+            )
     ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = shadowColor,
+            modifier = Modifier
+                .size(MUSIC_CONTROL_ICON_SIZE_DP.dp)
+                .offset(y = 1.dp)
+        )
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(MUSIC_CONTROL_ICON_SIZE_DP.dp)
         )
     }
 }

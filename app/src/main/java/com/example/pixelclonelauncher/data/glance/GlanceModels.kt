@@ -2,6 +2,7 @@ package com.example.pixelclonelauncher.data.glance
 
 import android.app.PendingIntent
 import android.graphics.Bitmap
+import android.media.session.MediaSession
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Immutable
 import com.example.pixelclonelauncher.R
@@ -46,9 +47,11 @@ data class MusicGlanceState(
     val packageName: String = "",
     val appName: String = "",
     val appIcon: Bitmap? = null,
+    val fallbackSmallIcon: Bitmap? = null,
     val albumArt: Bitmap? = null,
     val isPlaying: Boolean = false,
     val hasActiveSession: Boolean = false,
+    val sessionToken: MediaSession.Token? = null,
     val playPauseIntent: PendingIntent? = null,
     val skipNextIntent: PendingIntent? = null
 )

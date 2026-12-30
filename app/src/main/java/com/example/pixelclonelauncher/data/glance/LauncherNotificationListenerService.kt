@@ -14,7 +14,6 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -23,6 +22,7 @@ import com.example.pixelclonelauncher.data.notifications.NotificationPreviewItem
 import com.example.pixelclonelauncher.data.notifications.PackageNotificationBadge
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import androidx.core.os.BundleCompat
 
 /**
  * NotificationListenerService powering Live Delivery Orders (Swiggy, Zomato, Blinkit, Zepto, Uber),
@@ -130,30 +130,40 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         for (sbn in notifications) {
             if (excludedKey != null && sbn.key == excludedKey) continue
             val extras = sbn.notification?.extras ?: continue
-            val token = if (Build.VERSION.SDK_INT >= 33) {
-                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) as? MediaSession.Token
-            } ?: continue
+            val token = BundleCompat.getParcelable(
+                extras,
+                Notification.EXTRA_MEDIA_SESSION,
+                MediaSession.Token::class.java
+            ) ?: continue
             runCatching { MediaController(this, token) }.getOrNull()?.let { list.add(it) }
         }
         return list
     }
 
-    private fun findMediaFallbackActions(
+    private fun findMediaNotificationMetadata(
         packageName: String,
         excludedKey: String? = null
-    ): Pair<PendingIntent?, PendingIntent?> {
+    ): Triple<PendingIntent?, PendingIntent?, Bitmap?> {
         val notifications = runCatching { activeNotifications }.getOrNull().orEmpty()
         val mediaSbn = notifications.firstOrNull { sbn ->
             (excludedKey == null || sbn.key != excludedKey) &&
                 sbn.packageName == packageName &&
                 (sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
                     sbn.notification?.category == Notification.CATEGORY_TRANSPORT)
-        } ?: return null to null
+        } ?: notifications.firstOrNull { sbn ->
+            (excludedKey == null || sbn.key != excludedKey) &&
+                sbn.packageName == packageName &&
+                sbn.notification?.actions?.any { action ->
+                    val label = action.title?.toString()?.lowercase().orEmpty()
+                    label.contains("pause") || label.contains("play") || label.contains("next")
+                } == true
+        } ?: return Triple(null, null, null)
 
-        val actions = mediaSbn.notification?.actions ?: return null to null
+        val smallIconBitmap = runCatching {
+            mediaSbn.notification?.smallIcon?.loadDrawable(this)?.let { drawableToBitmap(it, 48) }
+        }.getOrNull()
+
+        val actions = mediaSbn.notification?.actions ?: return Triple(null, null, smallIconBitmap)
         var playPause: PendingIntent? = null
         var next: PendingIntent? = null
         for (action in actions) {
@@ -165,7 +175,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 next = intent
             }
         }
-        return playPause to next
+        return Triple(playPause, next, smallIconBitmap)
     }
 
     private fun selectBestMediaController(
@@ -273,7 +283,10 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         }
 
         val (appName, appIcon) = GlanceLiveBridge.resolveAppInfo(this, pkg)
-        val (playPauseIntent, skipNextIntent) = findMediaFallbackActions(pkg, excludedKey = excludedKey)
+        val (playPauseIntent, skipNextIntent, smallIconBitmap) = findMediaNotificationMetadata(
+            pkg,
+            excludedKey = excludedKey
+        )
 
         GlanceLiveBridge.updateMediaFallbackIntents(playPauseIntent, skipNextIntent)
         GlanceLiveBridge.updateMusicState(
@@ -283,9 +296,11 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 packageName = pkg,
                 appName = appName,
                 appIcon = appIcon,
+                fallbackSmallIcon = smallIconBitmap,
                 albumArt = art,
                 isPlaying = isPlayingOrBuffering,
                 hasActiveSession = true,
+                sessionToken = controller.sessionToken,
                 playPauseIntent = playPauseIntent,
                 skipNextIntent = skipNextIntent
             )
@@ -512,21 +527,16 @@ class LauncherNotificationListenerService : NotificationListenerService() {
     private fun extractNotificationPicture(context: Context, notification: Notification): Bitmap? {
         val extras = notification.extras ?: return null
         return runCatching {
-            val pictureIcon: Icon? = if (Build.VERSION.SDK_INT >= 33) {
-                extras.getParcelable(Notification.EXTRA_PICTURE_ICON, Icon::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                extras.getParcelable(Notification.EXTRA_PICTURE_ICON) as? Icon
-            }
+            val pictureIcon: Icon? = BundleCompat.getParcelable(
+                extras,
+                Notification.EXTRA_PICTURE_ICON,
+                Icon::class.java
+            )
             val fromIcon = pictureIcon?.loadDrawable(context)?.let { drawableToBitmap(it, 240) }
-            val rawBitmap = fromIcon ?: if (Build.VERSION.SDK_INT >= 33) {
-                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
-                    ?: extras.getParcelable(Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                (extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap)
-                    ?: (extras.getParcelable(Notification.EXTRA_LARGE_ICON_BIG) as? Bitmap)
-            }
+            val rawBitmap = fromIcon ?: (
+                BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
+                    ?: BundleCompat.getParcelable(extras, Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
+                )
             rawBitmap?.let { scaleDownMaxWidth(it, 240) }
         }.getOrNull()
     }

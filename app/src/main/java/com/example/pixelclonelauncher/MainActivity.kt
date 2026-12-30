@@ -92,8 +92,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -799,7 +797,6 @@ private fun LauncherRoot(
     val blurIntensity = (maxBlurRadiusPx / LauncherPreferencesDataStore.MAX_BLUR_RADIUS_PX.toFloat())
         .coerceIn(0f, 1f)
     val maxWindowBlurPx = LauncherPreferencesDataStore.MAX_WINDOW_BLUR_RADIUS_PX * blurIntensity
-    val maxHomeBlurDp = 44f * blurIntensity
     val isDrawerCoveringStatusBar by remember {
         derivedStateOf { drawerProgress.value > 0.25f }
     }
@@ -1731,16 +1728,6 @@ private fun LauncherRoot(
                 onLensClick = { SearchIntents.openVisualSearch(context) },
                 onShortcutClick = { shortcut -> SearchIntents.openPillShortcut(context, shortcut) },
                 modifier = Modifier
-                    .then(
-                        if (uiState.settings.enableBackgroundBlur && !dragController.isDrawerDragActive && drawerProgress.value > 0.01f) {
-                            Modifier.blur(
-                                radius = (maxHomeBlurDp.coerceAtLeast(24f) * drawerProgress.value.coerceIn(0f, 1f)).dp,
-                                edgeTreatment = BlurredEdgeTreatment.Unbounded
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
                     .graphicsLayer {
                         val isDraggingFromDrawer = dragController.isDrawerDragActive
                         val progress = if (isDraggingFromDrawer) 0f else drawerProgress.value.coerceIn(0f, 1f)

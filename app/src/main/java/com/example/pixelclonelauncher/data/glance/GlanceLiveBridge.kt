@@ -8,18 +8,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.media.AudioManager
+import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.os.SystemClock
-import android.view.KeyEvent
-import androidx.core.graphics.createBitmap
-import androidx.core.graphics.scale
+import android.media.session.MediaSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import java.lang.ref.WeakReference
 
 /**
@@ -68,6 +65,7 @@ object GlanceLiveBridge {
     val demoState: StateFlow<GlanceDemoState> = _demoState.asStateFlow()
 
     private var activeMediaControllerRef: WeakReference<MediaController>? = null
+    private var activeSessionToken: MediaSession.Token? = null
     private var fallbackPlayPauseIntent: PendingIntent? = null
     private var fallbackSkipNextIntent: PendingIntent? = null
 
@@ -115,6 +113,7 @@ object GlanceLiveBridge {
         _isNotificationListenerConnected.value = connected
         if (!connected) {
             activeMediaControllerRef = null
+            activeSessionToken = null
             fallbackPlayPauseIntent = null
             fallbackSkipNextIntent = null
             _realMusicState.value = MusicGlanceState()
@@ -126,6 +125,7 @@ object GlanceLiveBridge {
 
     fun setActiveMediaController(controller: MediaController?) {
         activeMediaControllerRef = controller?.let { WeakReference(it) }
+        activeSessionToken = controller?.sessionToken
     }
 
     fun updateMediaFallbackIntents(
@@ -142,9 +142,11 @@ object GlanceLiveBridge {
 
     fun updateMusicState(state: MusicGlanceState) {
         if (!state.hasActiveSession) {
+            activeSessionToken = null
             fallbackPlayPauseIntent = null
             fallbackSkipNextIntent = null
         } else {
+            if (state.sessionToken != null) activeSessionToken = state.sessionToken
             if (state.playPauseIntent != null) fallbackPlayPauseIntent = state.playPauseIntent
             if (state.skipNextIntent != null) fallbackSkipNextIntent = state.skipNextIntent
         }
@@ -180,65 +182,19 @@ object GlanceLiveBridge {
     }
 
     // --- Media Actions ---
-    private fun resolveLiveMediaController(context: Context?): MediaController? {
-        val cached = activeMediaControllerRef?.get()
-        if (cached != null && runCatching { cached.playbackState }.isSuccess) {
-            return cached
-        }
-        val appCtx = context?.applicationContext ?: return null
-        val targetPkg = _realMusicState.value.packageName
-        return runCatching {
-            val mgr = appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-                ?: return null
-            val component = ComponentName(appCtx, LauncherNotificationListenerService::class.java)
-            val sessions = mgr.getActiveSessions(component)
-            sessions.firstOrNull { targetPkg.isNotBlank() && it.packageName == targetPkg }
-                ?: sessions.firstOrNull {
-                    val st = it.playbackState?.state
-                    st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
-                }
-                ?: sessions.firstOrNull()
-        }.getOrNull()?.also { found ->
-            activeMediaControllerRef = WeakReference(found)
-        }
-    }
-
-    private fun dispatchMediaKey(context: Context?, keyCode: Int): Boolean {
-        val appCtx = context?.applicationContext ?: return false
-        return runCatching {
-            val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return false
-            val now = SystemClock.uptimeMillis()
-            audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-            audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
-            true
-        }.getOrDefault(false)
-    }
-
     fun togglePlayPause(context: Context? = null) {
         val real = _realMusicState.value
-        val controller = resolveLiveMediaController(context)
-        if (controller != null) {
-            val state = runCatching { controller.playbackState?.state }.getOrNull()
-            val isActive = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
-            val handled = runCatching {
-                if (isActive) {
-                    controller.transportControls.pause()
-                } else {
-                    controller.transportControls.play()
-                }
-                true
-            }.getOrDefault(false)
-            if (handled) return
-        }
-
-        val pending = real.playPauseIntent ?: fallbackPlayPauseIntent
-        if (pending != null && runCatching { pending.send(); true }.getOrDefault(false)) {
-            return
-        }
-
         if (real.hasActiveSession) {
-            dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            MediaControlDispatcher.dispatchPlayPause(
+                context = context,
+                musicState = real,
+                storedToken = activeSessionToken,
+                fallbackPlayPauseIntent = fallbackPlayPauseIntent,
+                onControllerResolved = { controller ->
+                    activeMediaControllerRef = WeakReference(controller)
+                    activeSessionToken = controller.sessionToken
+                }
+            )
             return
         }
 
@@ -249,22 +205,17 @@ object GlanceLiveBridge {
 
     fun skipNext(context: Context? = null) {
         val real = _realMusicState.value
-        val controller = resolveLiveMediaController(context)
-        if (controller != null) {
-            val handled = runCatching {
-                controller.transportControls.skipToNext()
-                true
-            }.getOrDefault(false)
-            if (handled) return
-        }
-
-        val pending = real.skipNextIntent ?: fallbackSkipNextIntent
-        if (pending != null && runCatching { pending.send(); true }.getOrDefault(false)) {
-            return
-        }
-
         if (real.hasActiveSession) {
-            dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT)
+            MediaControlDispatcher.dispatchSkipNext(
+                context = context,
+                musicState = real,
+                storedToken = activeSessionToken,
+                fallbackSkipNextIntent = fallbackSkipNextIntent,
+                onControllerResolved = { controller ->
+                    activeMediaControllerRef = WeakReference(controller)
+                    activeSessionToken = controller.sessionToken
+                }
+            )
             return
         }
 
@@ -280,16 +231,16 @@ object GlanceLiveBridge {
 
     fun skipPrevious(context: Context? = null) {
         val real = _realMusicState.value
-        val controller = resolveLiveMediaController(context)
-        if (controller != null) {
-            val handled = runCatching {
-                controller.transportControls.skipToPrevious()
-                true
-            }.getOrDefault(false)
-            if (handled) return
-        }
         if (real.hasActiveSession) {
-            dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            MediaControlDispatcher.dispatchSkipPrevious(
+                context = context,
+                musicState = real,
+                storedToken = activeSessionToken,
+                onControllerResolved = { controller ->
+                    activeMediaControllerRef = WeakReference(controller)
+                    activeSessionToken = controller.sessionToken
+                }
+            )
             return
         }
         if (_demoState.value.demoMusicPlaying) {

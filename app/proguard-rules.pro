@@ -20,6 +20,10 @@
 -keep public class com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService { *; }
 -keep public class com.example.pixelclonelauncher.service.LauncherAccessibilityService { *; }
 
+# Keep Glance state models, bridge, media dispatcher, and MediaController.Callback subclasses
+-keep class com.example.pixelclonelauncher.data.glance.** { *; }
+-keep class * extends android.media.session.MediaController$Callback { *; }
+
 # Keep custom AppWidgetHost & HostView subclasses for Android framework callbacks
 -keep public class com.example.pixelclonelauncher.data.widgets.LauncherAppWidgetHost { *; }
 -keep public class com.example.pixelclonelauncher.data.widgets.LauncherAppWidgetHostView { *; }

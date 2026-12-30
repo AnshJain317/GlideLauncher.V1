@@ -29,20 +29,20 @@ data class LauncherMotionConfig(
     }
 
     fun drawerOpenSpring(): FiniteAnimationSpec<Float> = when (speed) {
-        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.85f, stiffness = 750f)
-        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.86f, stiffness = 420f)
+        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.88f, stiffness = 620f)
+        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.86f, stiffness = 340f)
         AnimationSpeed.OFF -> snap()
     }
 
     fun drawerCloseSpring(): FiniteAnimationSpec<Float> = when (speed) {
-        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.88f, stiffness = 820f)
-        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.88f, stiffness = 480f)
+        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.88f, stiffness = 620f)
+        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.86f, stiffness = 340f)
         AnimationSpeed.OFF -> snap()
     }
 
     fun pressSpring(): FiniteAnimationSpec<Float> = when (speed) {
-        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.72f, stiffness = 1200f)
-        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.78f, stiffness = 700f)
+        AnimationSpeed.SNAPPY_05X -> spring(dampingRatio = 0.88f, stiffness = 620f)
+        AnimationSpeed.SMOOTH_10X -> spring(dampingRatio = 0.86f, stiffness = 340f)
         AnimationSpeed.OFF -> snap()
     }
 

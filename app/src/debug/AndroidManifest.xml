@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <receiver
+            android:name="com.example.pixelclonelauncher.debug.DebugMediaHarnessReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.glidelauncher.debug.MEDIA_ACTION" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

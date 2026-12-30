@@ -310,6 +310,7 @@ fun AppGrid(
                 ) {
                     item(
                         key = "suggested_apps_row",
+                        contentType = "suggested_row",
                         span = { GridItemSpan(maxLineSpan) }
                     ) {
                         AnimatedVisibility(
@@ -339,6 +340,7 @@ fun AppGrid(
                     if (!isSearching && showSuggestedHeader) {
                         item(
                             key = "all_apps_divider",
+                            contentType = "divider",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             Box(
@@ -361,6 +363,7 @@ fun AppGrid(
                     if (isSearching && displayedApps.isEmpty()) {
                         item(
                             key = "search_no_apps",
+                            contentType = "empty_message",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             Text(
@@ -378,7 +381,8 @@ fun AppGrid(
                     if (!isSearching && resolvedDrawerFolders.isNotEmpty()) {
                         items(
                             items = resolvedDrawerFolders,
-                            key = { (folder, _) -> "drawer_folder_${folder.id}" }
+                            key = { (folder, _) -> "drawer_folder_${folder.id}" },
+                            contentType = { "drawer_folder" }
                         ) { (folder, childApps) ->
                             val folderEntity = remember(folder.id, folder.name) {
                                 WorkspaceItemEntity(
@@ -423,6 +427,7 @@ fun AppGrid(
                         groupedBrowseSections.forEach { (letter, sectionApps) ->
                             item(
                                 key = "section_header_$letter",
+                                contentType = "section_header",
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
                                 Text(
@@ -440,7 +445,8 @@ fun AppGrid(
                             }
                             items(
                                 items = sectionApps,
-                                key = { app -> app.componentKey }
+                                key = { app -> app.componentKey },
+                                contentType = { "app_item" }
                             ) { app ->
                                 val itemKey = "drawer_${app.componentKey}"
                                 val isLongPressed = longPressCtx?.source == DragSource.DRAWER &&
@@ -487,7 +493,8 @@ fun AppGrid(
                         items = if (isSearching) displayedApps else looseBrowseApps,
                         key = { _, app ->
                             if (isSearching) "search_${app.componentKey}" else app.componentKey
-                        }
+                        },
+                        contentType = { _, _ -> "app_item" }
                     ) { index, app ->
                         val isTopQuickLaunch = isSearching && index == 0
                         val itemKey = if (isSearching) "drawer_search_${app.componentKey}" else "drawer_${app.componentKey}"
@@ -587,6 +594,7 @@ fun AppGrid(
                     if (shouldCollapseSearchApps) {
                         item(
                             key = "show_more_apps_chip",
+                            contentType = "chip",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             Box(
@@ -618,6 +626,7 @@ fun AppGrid(
                     if (showUniversalSections && universalResults.shortcuts.isNotEmpty()) {
                         item(
                             key = "universal_shortcuts",
+                            contentType = "universal_section",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             ShortcutsResultSection(
@@ -632,6 +641,7 @@ fun AppGrid(
                     if (showUniversalSections && universalResults.settings.isNotEmpty()) {
                         item(
                             key = "universal_settings",
+                            contentType = "universal_section",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             SettingsResultSection(
@@ -646,6 +656,7 @@ fun AppGrid(
                     if (showUniversalSections && universalResults.calendarEvents.isNotEmpty()) {
                         item(
                             key = "universal_calendar",
+                            contentType = "universal_section",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             CalendarResultSection(
@@ -660,6 +671,7 @@ fun AppGrid(
                     if (showUniversalSections && universalResults.contacts.isNotEmpty()) {
                         item(
                             key = "universal_contacts",
+                            contentType = "universal_section",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             ContactsResultSection(
@@ -676,6 +688,7 @@ fun AppGrid(
                     if (isSearching && universalResults.deepLinks.isNotEmpty()) {
                         item(
                             key = "universal_deep_links",
+                            contentType = "universal_section",
                             span = { GridItemSpan(maxLineSpan) }
                         ) {
                             SearchInAppsChipsRow(
