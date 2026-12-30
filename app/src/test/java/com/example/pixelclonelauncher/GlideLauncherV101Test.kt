@@ -1,18 +1,23 @@
 package com.example.pixelclonelauncher
 
+import com.example.pixelclonelauncher.data.glance.AlarmGlanceState
 import com.example.pixelclonelauncher.data.glance.BatteryGlanceState
 import com.example.pixelclonelauncher.data.glance.ClockTimerGlanceState
 import com.example.pixelclonelauncher.data.glance.DeliveryBrand
 import com.example.pixelclonelauncher.data.glance.DeliveryGlanceState
 import com.example.pixelclonelauncher.data.glance.GlanceDemoState
+import com.example.pixelclonelauncher.data.glance.HydrationGlanceState
+import com.example.pixelclonelauncher.data.glance.MapsNavigationGlanceState
 import com.example.pixelclonelauncher.data.glance.MusicGlanceState
 import com.example.pixelclonelauncher.data.glance.WeatherGlanceState
 import com.example.pixelclonelauncher.data.local.AnimationSpeed
 import com.example.pixelclonelauncher.data.local.LauncherFontOption
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.ui.home.glance.GlanceCardModel
+import com.example.pixelclonelauncher.ui.home.glance.GlancePagerTrackerState
 import com.example.pixelclonelauncher.ui.home.glance.buildGlanceCards
 import com.example.pixelclonelauncher.ui.home.glance.highestPriorityActivityCard
+import com.example.pixelclonelauncher.ui.home.glance.resolveGlancePagerTransition
 import com.example.pixelclonelauncher.ui.theme.CustomFontStorage
 import com.example.pixelclonelauncher.ui.theme.LauncherMotionConfig
 import org.junit.Assert.assertEquals
@@ -206,5 +211,220 @@ class GlideLauncherV101Test {
         val timerPick = highestPriorityActivityCard(withAll)
         assertNotNull(timerPick)
         assertTrue(withAll[timerPick!!.first] is GlanceCardModel.ClockTimer)
+    }
+
+    private fun samplePrimary() = GlanceCardModel.Primary(
+        showGreeting = true,
+        userName = "",
+        showTime = true,
+        weather = null,
+        weatherEnabled = true,
+        useFahrenheit = false
+    )
+
+    private fun sampleHydration() = GlanceCardModel.Hydration(
+        data = HydrationGlanceState(consumedMl = 500, goalMl = 2500),
+        isDue = false,
+        isDemo = false
+    )
+
+    private fun sampleMaps(instruction: String = "Turn right onto Main Rd") =
+        GlanceCardModel.MapsNavigation(
+            MapsNavigationGlanceState(
+                instruction = instruction,
+                details = "400 m",
+                etaText = "6 min"
+            )
+        )
+
+    private fun sampleAlarm(triggerTimeMillis: Long = 1_800_000_000_000L) =
+        GlanceCardModel.AlarmUpcoming(
+            AlarmGlanceState(triggerTimeMillis = triggerTimeMillis)
+        )
+
+    @Test
+    fun regression_closingMapsReturnsToCardZero_notHydration() {
+        val greeting = samplePrimary()
+        val maps = sampleMaps()
+        val hydration = sampleHydration()
+
+        assertFalse(greeting.isActiveEvent)
+        assertNull(greeting.activityEventKey)
+        assertFalse(hydration.isActiveEvent)
+        assertNull(hydration.activityEventKey)
+        assertTrue(maps.isActiveEvent)
+        assertNotNull(maps.activityEventKey)
+
+        // Start with [Greeting, MapsNavigation, Hydration] -> auto-switches to index 1 (Maps)
+        val withMaps = listOf(greeting, maps, hydration)
+        val t1 = resolveGlancePagerTransition(
+            cards = withMaps,
+            previousState = GlancePagerTrackerState(),
+            currentPageIndex = 0
+        )
+        assertEquals(1, t1.targetPage)
+        assertEquals(maps.cardId, t1.nextState.currentCardId)
+        assertTrue(t1.nextState.currentIsActiveEvent)
+
+        // Close Maps -> [Greeting, Hydration] -> MUST return to index 0 (Greeting), NOT index 1 (Hydration)
+        val withoutMaps = listOf(greeting, hydration)
+        val t2 = resolveGlancePagerTransition(
+            cards = withoutMaps,
+            previousState = t1.nextState,
+            currentPageIndex = 1
+        )
+        assertEquals(0, t2.targetPage)
+        assertEquals(greeting.cardId, t2.nextState.currentCardId)
+        assertFalse(t2.nextState.currentIsActiveEvent)
+        assertTrue(t2.nextState.seenActiveEventKeys.isEmpty())
+    }
+
+    @Test
+    fun regression_newClockAlarmAutoSwitches_andDismissReturnsToCardZero() {
+        val greeting = samplePrimary()
+        val hydration = sampleHydration()
+        val alarm = sampleAlarm(triggerTimeMillis = 1_800_000_000_000L)
+
+        // Resting state: [Greeting, Hydration] -> stay on Card 0
+        val resting = listOf(greeting, hydration)
+        val t0 = resolveGlancePagerTransition(
+            cards = resting,
+            previousState = GlancePagerTrackerState(),
+            currentPageIndex = 0
+        )
+        assertNull(t0.targetPage)
+        assertEquals(greeting.cardId, t0.nextState.currentCardId)
+
+        // Schedule alarm -> [Greeting, Hydration, AlarmUpcoming] -> auto-switches to index 2
+        val withAlarm = listOf(greeting, hydration, alarm)
+        val t1 = resolveGlancePagerTransition(
+            cards = withAlarm,
+            previousState = t0.nextState,
+            currentPageIndex = 0
+        )
+        assertEquals(2, t1.targetPage)
+        assertEquals(alarm.cardId, t1.nextState.currentCardId)
+        assertTrue(t1.nextState.currentIsActiveEvent)
+
+        // User manually swipes back to Greeting while alarm stays set -> do NOT override
+        val manualSwipeState = t1.nextState.copy(
+            currentCardId = greeting.cardId,
+            currentIsActiveEvent = false
+        )
+        val tStay = resolveGlancePagerTransition(
+            cards = withAlarm,
+            previousState = manualSwipeState,
+            currentPageIndex = 0
+        )
+        assertNull(tStay.targetPage)
+
+        // Changing alarm time creates a brand-new event key -> auto-switches again
+        val editedAlarm = sampleAlarm(triggerTimeMillis = 1_800_003_600_000L)
+        val withEditedAlarm = listOf(greeting, hydration, editedAlarm)
+        val tEdited = resolveGlancePagerTransition(
+            cards = withEditedAlarm,
+            previousState = manualSwipeState,
+            currentPageIndex = 0
+        )
+        assertEquals(2, tEdited.targetPage)
+        assertEquals(editedAlarm.cardId, tEdited.nextState.currentCardId)
+
+        // Dismiss alarm -> [Greeting, Hydration] -> returns to index 0 (Greeting)
+        val tDismiss = resolveGlancePagerTransition(
+            cards = resting,
+            previousState = tEdited.nextState,
+            currentPageIndex = 2
+        )
+        assertEquals(0, tDismiss.targetPage)
+        assertEquals(greeting.cardId, tDismiss.nextState.currentCardId)
+        assertTrue(tDismiss.nextState.seenActiveEventKeys.isEmpty())
+    }
+
+    @Test
+    fun regression_restartingSameMapsActivityAutoSwitchesSecondTime() {
+        val greeting = samplePrimary()
+        val hydration = sampleHydration()
+        val maps = sampleMaps("Continue on MG Rd")
+
+        val withMaps = listOf(greeting, maps, hydration)
+        val withoutMaps = listOf(greeting, hydration)
+
+        // 1st start -> auto-switches to Maps (index 1)
+        val t1 = resolveGlancePagerTransition(
+            cards = withMaps,
+            previousState = GlancePagerTrackerState(),
+            currentPageIndex = 0
+        )
+        assertEquals(1, t1.targetPage)
+
+        // Stop Maps -> returns to Greeting (index 0) and prunes seen key
+        val t2 = resolveGlancePagerTransition(
+            cards = withoutMaps,
+            previousState = t1.nextState,
+            currentPageIndex = 1
+        )
+        assertEquals(0, t2.targetPage)
+        assertFalse(maps.activityEventKey!! in t2.nextState.seenActiveEventKeys)
+
+        // 2nd start with exact same instruction -> MUST auto-switch to Maps (index 1) again
+        val t3 = resolveGlancePagerTransition(
+            cards = withMaps,
+            previousState = t2.nextState,
+            currentPageIndex = 0
+        )
+        assertEquals(1, t3.targetPage)
+        assertEquals(maps.cardId, t3.nextState.currentCardId)
+    }
+
+    @Test
+    fun activeEventPriorityOrder_matchesSpecification() {
+        val greeting = samplePrimary()
+        val hydration = sampleHydration()
+        val timer = GlanceCardModel.ClockTimer(
+            ClockTimerGlanceState(key = "t1", packageName = "clock", label = "Timer", detail = "1:00")
+        )
+        val maps = sampleMaps()
+        val delivery = GlanceCardModel.LiveDelivery(
+            DeliveryGlanceState(
+                key = "d1",
+                packageName = DeliveryBrand.SWIGGY.packageName,
+                brand = DeliveryBrand.SWIGGY,
+                title = "Food",
+                statusText = "Arriving",
+                etaText = "5m",
+                progress = 0.8f,
+                contentIntent = null
+            )
+        )
+        val torch = GlanceCardModel.TorchOn(isDemo = false)
+        val music = GlanceCardModel.MusicNowPlaying(
+            MusicGlanceState(title = "Track", packageName = "pkg", isPlaying = true, hasActiveSession = true)
+        )
+        val alarm = sampleAlarm()
+
+        assertEquals(
+            timer.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm, music, torch, delivery, maps, timer))?.second
+        )
+        assertEquals(
+            maps.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm, music, torch, delivery, maps))?.second
+        )
+        assertEquals(
+            delivery.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm, music, torch, delivery))?.second
+        )
+        assertEquals(
+            torch.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm, music, torch))?.second
+        )
+        assertEquals(
+            music.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm, music))?.second
+        )
+        assertEquals(
+            alarm.activityEventKey,
+            highestPriorityActivityCard(listOf(greeting, hydration, alarm))?.second
+        )
     }
 }

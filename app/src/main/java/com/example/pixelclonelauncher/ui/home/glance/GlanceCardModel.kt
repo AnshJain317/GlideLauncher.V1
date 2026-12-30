@@ -21,7 +21,20 @@ import java.time.ZonedDateTime
 
 @Immutable
 sealed interface GlanceCardModel {
-    val stableKey: String
+    /** Stable unique identity used as Compose `HorizontalPager` key. */
+    val cardId: String
+
+    /** True ONLY for live/active event cards eligible for auto-switch & auto-return. */
+    val isActiveEvent: Boolean
+
+    /**
+     * Non-null ONLY for active event cards. Distinct values trigger a one-shot auto-switch;
+     * leaving the list removes the key from seen history so re-starting re-triggers auto-switch.
+     */
+    val activityEventKey: String?
+
+    /** Backward-compatible alias for [cardId]. */
+    val stableKey: String get() = cardId
 
     /**
      * Unified resting primary card (ALWAYS index 0):
@@ -35,46 +48,64 @@ sealed interface GlanceCardModel {
         val weatherEnabled: Boolean,
         val useFahrenheit: Boolean
     ) : GlanceCardModel {
-        override val stableKey = "primary_glance"
+        override val cardId = "primary_glance"
+        override val isActiveEvent = false
+        override val activityEventKey: String? = null
     }
 
     /**
-     * Dedicated Hydration card (strictly index 1 when hydration tracker is enabled).
+     * Dedicated Hydration card (passive/ambient — NEVER auto-switches, NEVER blocks auto-return to 0).
      */
     data class Hydration(
         val data: HydrationGlanceState,
         val isDue: Boolean,
         val isDemo: Boolean
     ) : GlanceCardModel {
-        override val stableKey = "hydration_card"
+        override val cardId = "hydration_card"
+        override val isActiveEvent = false
+        override val activityEventKey: String? = null
     }
 
     data class TorchOn(val isDemo: Boolean) : GlanceCardModel {
-        override val stableKey = "torch_on"
+        override val cardId = "torch_on"
+        override val isActiveEvent = true
+        override val activityEventKey = "torch:on:$isDemo"
     }
 
     data class MapsNavigation(val data: MapsNavigationGlanceState) : GlanceCardModel {
-        override val stableKey = "maps_nav"
+        override val cardId = "maps_nav"
+        override val isActiveEvent = true
+        override val activityEventKey = "maps:${data.instruction}"
     }
 
     data class LiveDelivery(val data: DeliveryGlanceState) : GlanceCardModel {
-        override val stableKey = "delivery_${data.key}"
+        override val cardId = "delivery_${data.key}"
+        override val isActiveEvent = true
+        override val activityEventKey = "delivery:${data.key}"
     }
 
     data class MusicNowPlaying(val data: MusicGlanceState) : GlanceCardModel {
-        override val stableKey = "music_now_playing"
+        override val cardId = "music_now_playing"
+        override val isActiveEvent = true
+        override val activityEventKey = "music:${data.packageName}:${data.title}"
     }
 
     data class AlarmUpcoming(val data: AlarmGlanceState) : GlanceCardModel {
-        override val stableKey = "alarm_upcoming"
+        override val cardId = "alarm_upcoming_${data.triggerTimeMillis}"
+        override val isActiveEvent = true
+        override val activityEventKey = "alarm_upcoming_${data.triggerTimeMillis}"
     }
 
     data class ClockTimer(val data: ClockTimerGlanceState) : GlanceCardModel {
-        override val stableKey = "clock_timer_${data.key}"
+        override val cardId = "clock_timer_${data.key}"
+        override val isActiveEvent = true
+        override val activityEventKey = "timer:${data.key}:${data.isRingingAlarm}"
     }
 
     data class CalendarEvent(val data: CalendarGlanceState) : GlanceCardModel {
-        override val stableKey = "calendar_${data.eventId}"
+        override val cardId = "calendar_${data.eventId}"
+        override val isActiveEvent = data.isOngoing
+        override val activityEventKey: String? = if (data.isOngoing) "calendar_ongoing:${data.eventId}" else null
     }
 
     enum class BatteryAlertKind { LOW, CHARGING, FULL }
@@ -83,7 +114,9 @@ sealed interface GlanceCardModel {
         val kind: BatteryAlertKind,
         val state: BatteryGlanceState
     ) : GlanceCardModel {
-        override val stableKey = "battery_${kind.name}"
+        override val cardId = "battery_${kind.name}"
+        override val isActiveEvent = kind == BatteryAlertKind.LOW
+        override val activityEventKey: String? = if (kind == BatteryAlertKind.LOW) "battery_low:${state.level}" else null
     }
 }
 
@@ -303,40 +336,164 @@ fun buildGlanceCards(
 }
 
 /**
- * Resolves the highest-priority active contextual card for one-shot At a Glance auto-switching.
+ * Resolves the highest-priority active event card for one-shot At a Glance auto-switching.
  *
  * Priority order:
- * 1. Active Alarm / Timer ([GlanceCardModel.ClockTimer], [GlanceCardModel.AlarmUpcoming])
- * 2. Live Update notification ([GlanceCardModel.MapsNavigation], [GlanceCardModel.LiveDelivery], [GlanceCardModel.TorchOn])
- * 3. Active Media ([GlanceCardModel.MusicNowPlaying] when actively playing or having a live session)
+ * 1. [GlanceCardModel.ClockTimer]
+ * 2. [GlanceCardModel.MapsNavigation]
+ * 3. [GlanceCardModel.LiveDelivery]
+ * 4. [GlanceCardModel.TorchOn]
+ * 5. [GlanceCardModel.MusicNowPlaying] (playing before paused)
+ * 6. [GlanceCardModel.AlarmUpcoming]
  *
- * Returns `(pageIndex, uniqueEventKey)` or `null` when no contextual activity is active.
+ * Passive/ambient cards ([GlanceCardModel.Primary], [GlanceCardModel.Hydration]) are excluded.
+ * When [excludeSeenKeys] is supplied, only cards whose [GlanceCardModel.activityEventKey]
+ * is NOT in [excludeSeenKeys] are considered.
  */
-fun highestPriorityActivityCard(cards: List<GlanceCardModel>): Pair<Int, String>? {
+fun highestPriorityActivityCard(
+    cards: List<GlanceCardModel>,
+    excludeSeenKeys: Set<String> = emptySet(),
+    liveOnly: Boolean = false
+): Pair<Int, String>? {
     var bestIndex = -1
     var bestPriority = Int.MAX_VALUE
     var bestKey = ""
 
     cards.forEachIndexed { index, card ->
         if (index == 0) return@forEachIndexed
-        val candidate: Pair<Int, String>? = when (card) {
-            is GlanceCardModel.ClockTimer -> 1 to "timer:${card.data.key}:${card.data.isRingingAlarm}"
-            is GlanceCardModel.TorchOn -> 2 to "torch:on:${card.isDemo}"
-            is GlanceCardModel.MapsNavigation -> 2 to "maps:${card.data.instruction}"
-            is GlanceCardModel.LiveDelivery -> 2 to "delivery:${card.data.key}"
-            is GlanceCardModel.MusicNowPlaying -> {
-                val music = card.data
-                val key = "music:${music.packageName}:${music.title}"
-                if (music.isPlaying) 3 to key else 4 to key
-            }
-            else -> null
+        if (!card.isActiveEvent) return@forEachIndexed
+        val eventKey = card.activityEventKey ?: return@forEachIndexed
+        if (eventKey in excludeSeenKeys) return@forEachIndexed
+
+        val priority: Int = when (card) {
+            is GlanceCardModel.ClockTimer -> 1
+            is GlanceCardModel.MapsNavigation -> 2
+            is GlanceCardModel.LiveDelivery -> 3
+            is GlanceCardModel.TorchOn -> 4
+            is GlanceCardModel.MusicNowPlaying -> if (card.data.isPlaying) 5 else 6
+            is GlanceCardModel.AlarmUpcoming -> if (liveOnly) return@forEachIndexed else 7
+            else -> return@forEachIndexed
         }
-        if (candidate != null && candidate.first < bestPriority) {
-            bestPriority = candidate.first
+        if (priority < bestPriority) {
+            bestPriority = priority
             bestIndex = index
-            bestKey = candidate.second
+            bestKey = eventKey
         }
     }
 
     return if (bestIndex >= 0) bestIndex to bestKey else null
+}
+
+/**
+ * Tracks pager identity and seen active events across dynamic card list mutations.
+ */
+@Immutable
+data class GlancePagerTrackerState(
+    val currentCardId: String? = null,
+    val currentIsActiveEvent: Boolean = false,
+    val seenActiveEventKeys: Set<String> = emptySet()
+)
+
+@Immutable
+data class GlancePagerTransition(
+    /** Destination page index to animate to, or `null` to stay put. */
+    val targetPage: Int?,
+    val nextState: GlancePagerTrackerState
+)
+
+/**
+ * Pure state machine deciding whether the At a Glance pager should auto-switch, auto-return to
+ * index 0 (Greeting + Date + Weather), or stay put when [cards] changes.
+ *
+ * - Rule A (Auto-Switch): Any active event card whose [GlanceCardModel.activityEventKey] is not
+ *   in the retained seen set immediately wins by priority order.
+ * - Rule B (Auto-Return): If the previously viewed card was an active event card and is now
+ *   missing from [cards], return cleanly to another live active event or index `0` — NEVER
+ *   falling through onto passive cards such as [GlanceCardModel.Hydration].
+ * - Departed keys are pruned from [GlancePagerTrackerState.seenActiveEventKeys] so re-starting
+ *   the same activity (e.g., Maps or re-enabling the same alarm) auto-switches again.
+ */
+fun resolveGlancePagerTransition(
+    cards: List<GlanceCardModel>,
+    previousState: GlancePagerTrackerState,
+    currentPageIndex: Int
+): GlancePagerTransition {
+    if (cards.isEmpty()) {
+        return GlancePagerTransition(
+            targetPage = null,
+            nextState = GlancePagerTrackerState()
+        )
+    }
+
+    val currentActiveKeys = cards.mapNotNull { card ->
+        if (card.isActiveEvent) card.activityEventKey else null
+    }.toSet()
+    val retainedSeenKeys = previousState.seenActiveEventKeys.intersect(currentActiveKeys)
+
+    // Rule A: Auto-switch once to highest-priority newly appeared active event card.
+    val newActivity = highestPriorityActivityCard(cards, excludeSeenKeys = retainedSeenKeys)
+    if (newActivity != null) {
+        val (targetIndex, _) = newActivity
+        val targetCard = cards[targetIndex]
+        return GlancePagerTransition(
+            targetPage = targetIndex,
+            nextState = GlancePagerTrackerState(
+                currentCardId = targetCard.cardId,
+                currentIsActiveEvent = true,
+                seenActiveEventKeys = retainedSeenKeys + currentActiveKeys
+            )
+        )
+    }
+
+    val prevCardId = previousState.currentCardId
+    val prevIndexInNewList = if (prevCardId != null) {
+        cards.indexOfFirst { it.cardId == prevCardId }
+    } else {
+        -1
+    }
+
+    // Rule B: Previously viewed active event disappeared -> jump to another live event or Card 0.
+    // Never fall through onto passive cards like Hydration.
+    if (previousState.currentIsActiveEvent && prevCardId != null && prevIndexInNewList < 0) {
+        val fallbackLive = highestPriorityActivityCard(cards, liveOnly = true)
+        val targetIndex = fallbackLive?.first ?: 0
+        val targetCard = cards.getOrNull(targetIndex)
+        return GlancePagerTransition(
+            targetPage = targetIndex,
+            nextState = GlancePagerTrackerState(
+                currentCardId = targetCard?.cardId,
+                currentIsActiveEvent = targetCard?.isActiveEvent ?: false,
+                seenActiveEventKeys = retainedSeenKeys
+            )
+        )
+    }
+
+    // Bounds safety if list shrank past currentPageIndex.
+    if (currentPageIndex >= cards.size) {
+        val safeTarget = if (prevIndexInNewList >= 0) prevIndexInNewList else 0
+        val safeCard = cards[safeTarget]
+        return GlancePagerTransition(
+            targetPage = safeTarget,
+            nextState = GlancePagerTrackerState(
+                currentCardId = safeCard.cardId,
+                currentIsActiveEvent = safeCard.isActiveEvent,
+                seenActiveEventKeys = retainedSeenKeys
+            )
+        )
+    }
+
+    // No programmatic switch needed; keep tracking the current card cleanly.
+    val settledCard = if (prevIndexInNewList >= 0) {
+        cards[prevIndexInNewList]
+    } else {
+        cards[currentPageIndex.coerceIn(0, cards.lastIndex)]
+    }
+    return GlancePagerTransition(
+        targetPage = null,
+        nextState = GlancePagerTrackerState(
+            currentCardId = settledCard.cardId,
+            currentIsActiveEvent = settledCard.isActiveEvent,
+            seenActiveEventKeys = retainedSeenKeys
+        )
+    )
 }

@@ -38,7 +38,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -370,7 +373,22 @@ fun AtAGlanceSlot(
             )
     ) {
         val swapDuration = motion.cardSwapDurationMs()
+        // Hoist tracker state above the single-card/pager branch so active event history and
+        // seenActiveEventKeys survive 1 <-> 2 card transitions cleanly.
+        var trackerState by remember { mutableStateOf(GlancePagerTrackerState()) }
+        val cardSignature = remember(cards) {
+            cards.map { "${it.cardId}|${it.activityEventKey.orEmpty()}" }
+        }
+
         if (cards.size <= 1) {
+            LaunchedEffect(cardSignature) {
+                val onlyCard = cards.firstOrNull()
+                trackerState = GlancePagerTrackerState(
+                    currentCardId = onlyCard?.cardId,
+                    currentIsActiveEvent = onlyCard?.isActiveEvent ?: false,
+                    seenActiveEventKeys = emptySet()
+                )
+            }
             // Hide pagination dots when only the primary card is present.
             Box(
                 modifier = Modifier
@@ -392,43 +410,45 @@ fun AtAGlanceSlot(
         } else {
             val pagerState = rememberPagerState(pageCount = { cards.size })
             val cardSettleSpring = remember(motion.speed) { motion.pagerSettleSpring() }
+            var isAutoScrolling by remember { mutableStateOf(false) }
 
-            // Track auto-switch event key so each new activity switches once without overriding user swipes.
-            var lastAutoSwitchedEventKey by remember { mutableStateOf<String?>(null) }
-            var lastViewedCardKey by remember { mutableStateOf<String?>(null) }
-
-            val activeCardKeys = remember(cards) { cards.map { it.stableKey } }
-            val topActivity = remember(cards) { highestPriorityActivityCard(cards) }
-
-            LaunchedEffect(pagerState.currentPage, activeCardKeys) {
-                lastViewedCardKey = activeCardKeys.getOrNull(pagerState.currentPage)
-            }
-
-            // 1. Auto-return to card 0 when the currently viewed contextual card is removed,
-            //    or safely clamp if out of bounds.
-            LaunchedEffect(activeCardKeys) {
-                val viewedKey = lastViewedCardKey
-                val viewedStillExists = viewedKey == null || viewedKey in activeCardKeys
-                if (pagerState.currentPage >= cards.size || !viewedStillExists) {
-                    val target = if (!viewedStillExists) 0 else (cards.size - 1).coerceAtLeast(0)
-                    pagerState.animateScrollToPage(target, animationSpec = cardSettleSpring)
-                    lastViewedCardKey = activeCardKeys.getOrNull(target)
+            // Auto-switch & auto-return state machine.
+            // Deliberately NOT keyed on pagerState.currentPage so scroll animations never cancel mid-flight.
+            LaunchedEffect(cardSignature) {
+                val transition = resolveGlancePagerTransition(
+                    cards = cards,
+                    previousState = trackerState,
+                    currentPageIndex = pagerState.currentPage
+                )
+                trackerState = transition.nextState
+                val targetPage = transition.targetPage
+                if (targetPage != null && targetPage in cards.indices && targetPage != pagerState.currentPage) {
+                    isAutoScrolling = true
+                    try {
+                        pagerState.animateScrollToPage(targetPage, animationSpec = cardSettleSpring)
+                    } finally {
+                        isAutoScrolling = false
+                    }
                 }
             }
 
-            // 2. Auto-switch once to newly started high-priority activity (Alarm/Timer -> Live Update -> Media).
-            LaunchedEffect(topActivity?.second, activeCardKeys) {
-                val activity = topActivity
-                if (activity == null) {
-                    lastAutoSwitchedEventKey = null
-                    return@LaunchedEffect
-                }
-                val (targetIndex, eventKey) = activity
-                if (eventKey != lastAutoSwitchedEventKey && targetIndex in cards.indices) {
-                    lastAutoSwitchedEventKey = eventKey
-                    pagerState.animateScrollToPage(targetIndex, animationSpec = cardSettleSpring)
-                    lastViewedCardKey = activeCardKeys.getOrNull(targetIndex)
-                }
+            // Record manual user swipes only after settling so mid-list removal never overwrites
+            // previousState.currentCardId with a passive card like Hydration.
+            val latestCards by rememberUpdatedState(cards)
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collect { (settledPage, scrolling) ->
+                        if (!scrolling && !isAutoScrolling) {
+                            val settledCard = latestCards.getOrNull(settledPage)
+                            if (settledCard != null && settledCard.cardId != trackerState.currentCardId) {
+                                trackerState = trackerState.copy(
+                                    currentCardId = settledCard.cardId,
+                                    currentIsActiveEvent = settledCard.isActiveEvent
+                                )
+                            }
+                        }
+                    }
             }
 
             Column(
@@ -454,7 +474,7 @@ fun AtAGlanceSlot(
                     userScrollEnabled = !isDragActive,
                     pageSpacing = 12.dp,
                     beyondViewportPageCount = 0,
-                    key = { index -> cards.getOrNull(index)?.stableKey ?: "fallback_$index" },
+                    key = { index -> cards.getOrNull(index)?.cardId ?: "fallback_$index" },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(SmartspaceSlotHeight)
@@ -467,7 +487,7 @@ fun AtAGlanceSlot(
                     ) {
                         AnimatedContent(
                             targetState = card,
-                            contentKey = { it.stableKey },
+                            contentKey = { it.cardId },
                             transitionSpec = {
                                 (slideInVertically(tween(swapDuration)) { it / 3 } + fadeIn(tween(swapDuration))) togetherWith
                                     (slideOutVertically(tween(swapDuration)) { -it / 3 } + fadeOut(tween(swapDuration)))
