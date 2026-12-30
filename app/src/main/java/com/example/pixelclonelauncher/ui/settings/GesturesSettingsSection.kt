@@ -50,6 +50,14 @@ fun LazyListScope.gesturesSettingsItems(
     onOpenSwipeDownPicker: () -> Unit,
     onOpenDoubleTapPicker: () -> Unit
 ) {
+    item(key = "gestures_visual_preview") {
+        GesturesPreviewWireframe(
+            swipeDown = settings.swipeDownGesture,
+            doubleTap = settings.doubleTapGesture,
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+        )
+    }
+
     item(key = "gestures_actions") {
         SettingsSectionHeader("Home Screen Gestures")
         SettingsCardGroup {
@@ -73,6 +81,12 @@ fun LazyListScope.gesturesSettingsItems(
     item(key = "gestures_accessibility") {
         SettingsSectionHeader("Accessibility Service")
         AccessibilitySetupCard()
+    }
+
+    item(key = "gestures_info_footer") {
+        FeatureInfoFooter(
+            text = "Home gestures respond only on empty workspace space so they never conflict with Android's system Back, Home, or Recents navigation. Enable the optional Accessibility Service only if you want double-tap to lock the screen without root."
+        )
     }
 }
 

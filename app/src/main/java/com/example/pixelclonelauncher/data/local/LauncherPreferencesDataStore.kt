@@ -140,7 +140,8 @@ class LauncherPreferencesDataStore(context: Context) {
             hydrationSnoozeUntilMillis = prefs[KEY_HYDRATION_SNOOZE_UNTIL_MS] ?: 0L,
             hydrationLastResetDate = prefs[KEY_HYDRATION_LAST_RESET_DATE] ?: "",
             lastBackupTimestampMillis = prefs[KEY_LAST_BACKUP_TIMESTAMP_MS] ?: 0L,
-            hasPromptedDefaultHome = prefs[KEY_HAS_PROMPTED_DEFAULT_HOME] ?: false
+            hasPromptedDefaultHome = prefs[KEY_HAS_PROMPTED_DEFAULT_HOME] ?: false,
+            hasCompletedPermissionSetup = prefs[KEY_HAS_COMPLETED_PERMISSION_SETUP] ?: false
         )
     }
 
@@ -583,6 +584,10 @@ class LauncherPreferencesDataStore(context: Context) {
         dataStore.edit { it[KEY_HAS_PROMPTED_DEFAULT_HOME] = prompted }
     }
 
+    suspend fun setHasCompletedPermissionSetup(completed: Boolean) {
+        dataStore.edit { it[KEY_HAS_COMPLETED_PERMISSION_SETUP] = completed }
+    }
+
     /**
      * Atomically applies all restored [LauncherSettings] preferences while preserving local
      * [KEY_LAST_BACKUP_TIMESTAMP_MS] and leaving ephemeral weather/demo flags clean.
@@ -834,6 +839,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_HYDRATION_LAST_RESET_DATE = stringPreferencesKey("hydration_last_reset_date")
         private val KEY_LAST_BACKUP_TIMESTAMP_MS = longPreferencesKey("last_backup_timestamp_ms")
         private val KEY_HAS_PROMPTED_DEFAULT_HOME = booleanPreferencesKey("has_prompted_default_home")
+        private val KEY_HAS_COMPLETED_PERMISSION_SETUP = booleanPreferencesKey("has_completed_permission_setup")
 
         private const val FIELD_COUNT = "c"
         private const val FIELD_LAST_LAUNCHED = "t"

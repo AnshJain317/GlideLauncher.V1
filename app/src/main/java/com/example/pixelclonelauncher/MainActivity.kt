@@ -1,5 +1,6 @@
 package com.example.pixelclonelauncher
 
+import android.Manifest
 import android.app.Activity
 import android.app.WallpaperColors
 import android.app.WallpaperManager
@@ -8,6 +9,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -117,6 +119,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -157,6 +160,9 @@ import com.example.pixelclonelauncher.ui.home.LongPressContext
 import com.example.pixelclonelauncher.ui.home.PinnedShortcutHelper
 import com.example.pixelclonelauncher.ui.home.SearchIntents
 import com.example.pixelclonelauncher.ui.home.rememberLauncherDragController
+import com.example.pixelclonelauncher.ui.onboarding.CorePermissionsStatus
+import com.example.pixelclonelauncher.ui.onboarding.PermissionsSetupScreen
+import com.example.pixelclonelauncher.ui.onboarding.shouldShowPermissionSetup
 import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
 import com.example.pixelclonelauncher.ui.settings.BackupRestoreActions
 import com.example.pixelclonelauncher.ui.settings.SettingsCategory
@@ -634,8 +640,9 @@ private fun LauncherRoot(
     var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
     var currentWorkspacePage by rememberSaveable { mutableIntStateOf(0) }
     var isDefaultHome by remember { mutableStateOf(DefaultHomeHelper.isDefaultHomeLauncher(context)) }
+    var showPermissionsSetup by remember { mutableStateOf(false) }
     var showDefaultHomePrompt by remember { mutableStateOf(false) }
-    var hasEvaluatedDefaultHomePrompt by remember { mutableStateOf(false) }
+    var hasEvaluatedFirstLaunchPrompts by remember { mutableStateOf(false) }
     var roleRequestLaunchedAtMs by remember { mutableLongStateOf(0L) }
     var topQuickLaunchBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -687,12 +694,23 @@ private fun LauncherRoot(
         }
     }
 
-    // Evaluate cold-start prompt exactly once after DataStore finishes loading preferences.
+    // Evaluate first-launch Permissions Hub & Default Home prompt exactly once after DataStore loads.
     LaunchedEffect(uiState.settingsLoaded) {
-        if (uiState.settingsLoaded && !hasEvaluatedDefaultHomePrompt) {
-            hasEvaluatedDefaultHomePrompt = true
+        if (uiState.settingsLoaded && !hasEvaluatedFirstLaunchPrompts) {
+            hasEvaluatedFirstLaunchPrompts = true
             isDefaultHome = DefaultHomeHelper.isDefaultHomeLauncher(context)
-            if (!isDefaultHome && !uiState.settings.hasPromptedDefaultHome) {
+            val permStatus = CorePermissionsStatus(
+                hasLocation = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED,
+                hasCalendar = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.READ_CALENDAR
+                ) == PackageManager.PERMISSION_GRANTED,
+                hasNotificationAccess = LauncherNotificationListenerService.isNotificationAccessEnabled(context)
+            )
+            if (shouldShowPermissionSetup(uiState.settings.hasCompletedPermissionSetup, permStatus)) {
+                showPermissionsSetup = true
+            } else if (!isDefaultHome && !uiState.settings.hasPromptedDefaultHome) {
                 showDefaultHomePrompt = true
             }
         }
@@ -870,12 +888,14 @@ private fun LauncherRoot(
     // On Home, adapt status bar icons from the resolved At a Glance wallpaper tone when Auto.
     LaunchedEffect(
         showSettings,
+        showPermissionsSetup,
         isDarkTheme,
         uiState.settings.statusBarIconTint,
         useDarkAtAGlanceText,
         isDrawerCoveringStatusBar
     ) {
         val useLightIcons = when {
+            showPermissionsSetup -> isDarkTheme
             isDrawerCoveringStatusBar && !showSettings -> isDarkTheme
             showSettings -> isDarkTheme
             uiState.settings.statusBarIconTint == "Light" -> true
@@ -2578,7 +2598,8 @@ private fun LauncherRoot(
                             onSetHydrationEndHour = viewModel::setHydrationEndHour,
                             onSetHydrationAlwaysShow = viewModel::setHydrationAlwaysShowCard,
                             onLogHydrationGlass = viewModel::logHydrationGlass,
-                            onResetHydrationToday = viewModel::resetHydrationToday
+                            onResetHydrationToday = viewModel::resetHydrationToday,
+                            onOpenPermissionsSetup = { showPermissionsSetup = true }
                         )
                     },
                     backupActions = remember(viewModel) {
@@ -2593,7 +2614,7 @@ private fun LauncherRoot(
                 )
             }
 
-            if (showDefaultHomePrompt) {
+            if (showDefaultHomePrompt && !showPermissionsSetup) {
                 DefaultHomePromptDialog(
                     onSetAsDefault = {
                         viewModel.setHasPromptedDefaultHome(true)
@@ -2603,6 +2624,30 @@ private fun LauncherRoot(
                     onNotNow = {
                         viewModel.setHasPromptedDefaultHome(true)
                         showDefaultHomePrompt = false
+                    }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showPermissionsSetup,
+                enter = fadeIn(animationSpec = tween(durationMillis = 200)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 160)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(120f)
+            ) {
+                PermissionsSetupScreen(
+                    onPermissionsGranted = {
+                        LauncherNotificationListenerService.requestRebindIfEnabled(context)
+                        viewModel.refreshCalendarNow()
+                        viewModel.refreshWeather(force = false)
+                    },
+                    onFinished = {
+                        viewModel.setHasCompletedPermissionSetup(true)
+                        showPermissionsSetup = false
+                        if (!showSettings && !isDefaultHome && !uiState.settings.hasPromptedDefaultHome) {
+                            showDefaultHomePrompt = true
+                        }
                     }
                 )
             }

@@ -61,8 +61,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -161,6 +163,7 @@ import kotlin.math.roundToInt
         modifier: Modifier = Modifier
     ) {
     var selectedCategory by remember(initialCategory) { mutableStateOf<SettingsCategory?>(initialCategory) }
+    var showMotionScreen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showShortcutDialog by remember { mutableStateOf(false) }
     var showSearchProviderDialog by remember { mutableStateOf(false) }
@@ -170,7 +173,6 @@ import kotlin.math.roundToInt
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showDrawerFoldersDialog by remember { mutableStateOf(false) }
     var showFontPickerDialog by remember { mutableStateOf(false) }
-    var showAnimationSpeedDialog by remember { mutableStateOf(false) }
 
     val bottomInsetDp = with(LocalDensity.current) {
         WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp()
@@ -178,6 +180,7 @@ import kotlin.math.roundToInt
 
     val handleBack: () -> Unit = {
         when {
+            showMotionScreen -> showMotionScreen = false
             selectedCategory != null -> selectedCategory = null
             searchQuery.isNotEmpty() -> searchQuery = ""
             else -> onBack()
@@ -268,7 +271,7 @@ import kotlin.math.roundToInt
             onSetSearchContactsInDrawer = handleToggleSearchContacts,
             onSetStayInDrawerAfterAppLaunch = onSetStayInDrawerAfterAppLaunch,
             onOpenFontPicker = { showFontPickerDialog = true },
-            onOpenAnimationSpeedPicker = { showAnimationSpeedDialog = true },
+            onOpenAnimationSpeedPicker = { showMotionScreen = true },
             onSetShowDock = onSetShowDock,
             onSetDockIconCount = onSetDockIconCount,
             onSetShowDockBackground = onSetShowDockBackground,
@@ -357,13 +360,17 @@ import kotlin.math.roundToInt
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = selectedCategory?.title ?: stringResource(R.string.settings_title),
+                    text = when {
+                        showMotionScreen -> "Animation speed"
+                        selectedCategory != null -> selectedCategory!!.title
+                        else -> stringResource(R.string.settings_title)
+                    },
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            if (selectedCategory == null) {
+            if (selectedCategory == null && !showMotionScreen) {
                 SettingsSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
@@ -372,8 +379,9 @@ import kotlin.math.roundToInt
                 )
             }
 
+            val navState = if (showMotionScreen) "MOTION" else selectedCategory?.name
             AnimatedContent(
-                targetState = selectedCategory,
+                targetState = navState,
                 transitionSpec = {
                     if (targetState != null) {
                         (slideInHorizontally(tween(220)) { it / 5 } + fadeIn(tween(180))) togetherWith
@@ -387,13 +395,18 @@ import kotlin.math.roundToInt
                 modifier = Modifier
                     .weight(1f)
                     .background(MaterialTheme.colorScheme.background)
-            ) { category ->
+            ) { stateKey ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    if (category == null) {
+                    if (stateKey == "MOTION") {
+                        AnimationSpeedSettingsSubScreen(
+                            selectedSpeed = settings.animationSpeed,
+                            onSelectSpeed = onSetAnimationSpeed
+                        )
+                    } else if (stateKey == null) {
                         if (searchQuery.isNotBlank()) {
                             SettingsSearchResults(
                                 query = searchQuery,
@@ -410,20 +423,21 @@ import kotlin.math.roundToInt
                             )
                         }
                     } else {
-                            SettingsCategoryDetail(
-                                category = category,
-                                settings = settings,
-                                isSystemBlurSupported = isSystemBlurSupported,
-                                actions = actions,
-                                glanceActions = glanceActions,
-                                backupState = backupState,
-                                onRequestExportBackup = onRequestExport,
-                                onRequestImportBackup = onRequestImport,
-                                previewApps = previewApps,
-                                getCachedIcon = getCachedIcon,
-                                loadIcon = loadIcon,
-                                bottomPadding = bottomInsetDp
-                            )
+                        val category = SettingsCategory.valueOf(stateKey)
+                        SettingsCategoryDetail(
+                            category = category,
+                            settings = settings,
+                            isSystemBlurSupported = isSystemBlurSupported,
+                            actions = actions,
+                            glanceActions = glanceActions,
+                            backupState = backupState,
+                            onRequestExportBackup = onRequestExport,
+                            onRequestImportBackup = onRequestImport,
+                            previewApps = previewApps,
+                            getCachedIcon = getCachedIcon,
+                            loadIcon = loadIcon,
+                            bottomPadding = bottomInsetDp
+                        )
                     }
                 }
             }
@@ -520,13 +534,77 @@ import kotlin.math.roundToInt
             onDismiss = { showFontPickerDialog = false }
         )
     }
+}
 
-    if (showAnimationSpeedDialog) {
-        AnimationSpeedDialog(
-            selected = settings.animationSpeed,
-            onSelect = onSetAnimationSpeed,
-            onDismiss = { showAnimationSpeedDialog = false }
-        )
+@Composable
+private fun AnimationSpeedSettingsSubScreen(
+    selectedSpeed: AnimationSpeed,
+    onSelectSpeed: (AnimationSpeed) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 6.dp,
+            bottom = 16.dp
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+    ) {
+        item(key = "motion_preview") {
+            AnimationSpeedPreviewWireframe(
+                selectedSpeed = selectedSpeed,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        item(key = "motion_header") {
+            SettingsSectionHeader("Motion Preset")
+        }
+        item(key = "motion_options") {
+            SettingsCardGroup {
+                AnimationSpeed.entries.forEachIndexed { index, option ->
+                    if (index > 0) {
+                        SettingRowDivider()
+                    }
+                    val isSelected = option == selectedSpeed
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.RadioButton) { onSelectSpeed(option) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.displayName,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = option.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "motion_info_footer") {
+            FeatureInfoFooter(
+                text = "Hardware-accelerated spring physics keep drawer swipes, folder popups, and icon presses fluid at 120Hz while finishing quickly so your screen never feels sluggish or wastes battery. Choose Off for instant snaps."
+            )
+        }
     }
 }
 
@@ -709,6 +787,15 @@ private fun SettingsCategoryDetail(
     ) {
         when (category) {
             SettingsCategory.GENERAL_THEMING -> {
+                item(key = "general_font_preview") {
+                    FontsAndGridPreviewWireframe(
+                        fontKey = settings.launcherFont,
+                        customFonts = settings.customFonts,
+                        gridColumns = settings.homeGridColumns,
+                        hideLabels = settings.hideHomeAppLabels,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                    )
+                }
                 item { SettingsSectionHeader("Default Launcher") }
                 item {
                     SettingsCardGroup {
@@ -751,9 +838,23 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.STATUS_BAR_TINT, settings, isSystemBlurSupported, actions)
                     }
                 }
+                item(key = "general_info_footer") {
+                    FeatureInfoFooter(
+                        text = "Font and motion changes apply instantly across Home, At a Glance, App Drawer, and Settings without restarting the launcher. You can also import your own .ttf or .otf font files—they are stored locally inside the app."
+                    )
+                }
             }
 
             SettingsCategory.HOME_SCREEN -> {
+                item(key = "home_grid_preview") {
+                    FontsAndGridPreviewWireframe(
+                        fontKey = settings.launcherFont,
+                        customFonts = settings.customFonts,
+                        gridColumns = settings.homeGridColumns,
+                        hideLabels = settings.hideHomeAppLabels,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                    )
+                }
                 item { SettingsSectionHeader("Layout") }
                 item {
                     SettingsCardGroup {
@@ -812,6 +913,11 @@ private fun SettingsCategoryDetail(
                         )
                     }
                 }
+                item(key = "home_info_footer") {
+                    FeatureInfoFooter(
+                        text = "Changes to grid columns, font choice, icon scale, and label size update your Home screen immediately while preserving your placed folders and Dock items."
+                    )
+                }
             }
 
             SettingsCategory.AT_A_GLANCE -> {
@@ -847,11 +953,12 @@ private fun SettingsCategoryDetail(
             }
 
             SettingsCategory.APP_DRAWER -> {
-                item {
-                    LiveGlassPreviewCard(
+                item(key = "drawer_visual_preview") {
+                    AppDrawerPreviewWireframe(
                         blurEnabled = settings.enableBackgroundBlur,
                         blurRadiusPx = settings.drawerBlurRadiusPx,
                         sheetOpacity = settings.drawerSheetOpacity,
+                        stayInDrawer = settings.stayInDrawerAfterAppLaunch,
                         modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
                     )
                 }
@@ -894,6 +1001,11 @@ private fun SettingsCategoryDetail(
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.SEARCH_CONTACTS_IN_DRAWER, settings, isSystemBlurSupported, actions)
                     }
+                }
+                item(key = "drawer_info_footer") {
+                    FeatureInfoFooter(
+                        text = "Frosted background blur uses Android's hardware compositor to soften your wallpaper cleanly behind the App Drawer. When Stay in App Drawer is on, closing a launched app brings you back to your search or list—pressing Home always returns to your Home screen."
+                    )
                 }
             }
 

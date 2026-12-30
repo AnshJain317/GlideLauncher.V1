@@ -65,6 +65,11 @@ fun LazyListScope.backupRestoreSettingsItems(
     onRequestExport: () -> Unit,
     onRequestImport: () -> Unit
 ) {
+    item(key = "backup_visual_preview") {
+        BackupRestorePreviewWireframe(
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+        )
+    }
     item { SettingsSectionHeader("Backup & Restore") }
     item {
         val lastBackupLabel = remember(settings.lastBackupTimestampMillis) {
@@ -172,6 +177,12 @@ fun LazyListScope.backupRestoreSettingsItems(
                 )
             }
         }
+    }
+
+    item(key = "backup_info_footer") {
+        FeatureInfoFooter(
+            text = "Backups are saved locally as a portable JSON file wherever you choose via Android's file picker—zero storage permissions or cloud accounts required. They work cleanly across launcher updates, though Android requires re-adding live widgets manually."
+        )
     }
 }
 

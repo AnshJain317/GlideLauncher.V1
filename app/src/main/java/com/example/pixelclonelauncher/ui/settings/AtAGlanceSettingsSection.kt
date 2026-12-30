@@ -105,13 +105,20 @@ data class AtAGlanceSettingsActions(
     val onSetHydrationEndHour: (Int) -> Unit,
     val onSetHydrationAlwaysShow: (Boolean) -> Unit,
     val onLogHydrationGlass: () -> Unit,
-    val onResetHydrationToday: () -> Unit
+    val onResetHydrationToday: () -> Unit,
+    val onOpenPermissionsSetup: () -> Unit = {}
 )
 
 fun LazyListScope.atAGlanceSettingsItems(
     settings: LauncherSettings,
     actions: AtAGlanceSettingsActions
 ) {
+    item(key = "glance_visual_preview") {
+        AtAGlancePreviewWireframe(
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+        )
+    }
+
     item(key = "glance_master") {
         SettingsSectionHeader("Primary Card (Greeting, Date, Time & Weather)")
         DisplayAndGreetingCard(settings = settings, actions = actions)
@@ -135,6 +142,12 @@ fun LazyListScope.atAGlanceSettingsItems(
     item(key = "glance_demo") {
         SettingsSectionHeader("Testing & Preview")
         DemoPreviewCard()
+    }
+
+    item(key = "glance_info_footer") {
+        FeatureInfoFooter(
+            text = "At a Glance runs entirely on your device to surface timely cards like Weather, Music controls, Maps turns, and Timers—then returns smoothly to Greeting & Weather when finished. Notification Access is used only locally to read active media sessions, navigation alerts, and unread dots without uploading personal data."
+        )
     }
 }
 
@@ -296,6 +309,12 @@ private fun PermissionsAndWeatherCard(
     }
 
     SettingsCardGroup {
+        SettingsChoiceRow(
+            title = "Permissions Setup",
+            currentValue = "Re-open guided checklist for Location, Calendar & Notification Access",
+            onClick = actions.onOpenPermissionsSetup
+        )
+        SmallDivider()
         PermissionRow(
             title = "Notification Access",
             subtitle = "Powers Music, Live Deliveries & Maps Nav",

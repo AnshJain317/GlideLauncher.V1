@@ -1030,6 +1030,10 @@ class LauncherViewModel(
         viewModelScope.launch { preferencesDataStore.setHasPromptedDefaultHome(prompted) }
     }
 
+    fun setHasCompletedPermissionSetup(completed: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setHasCompletedPermissionSetup(completed) }
+    }
+
     fun setShowDockBackground(show: Boolean) {
         viewModelScope.launch { preferencesDataStore.setShowDockBackground(show) }
     }

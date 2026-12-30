@@ -8,6 +8,9 @@ import com.example.pixelclonelauncher.data.glance.MediaControlRoute
 import com.example.pixelclonelauncher.data.glance.MediaSessionCandidate
 import com.example.pixelclonelauncher.data.glance.PlayPauseCommand
 import com.example.pixelclonelauncher.data.local.AnimationSpeed
+import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.ui.onboarding.CorePermissionsStatus
+import com.example.pixelclonelauncher.ui.onboarding.shouldShowPermissionSetup
 import com.example.pixelclonelauncher.ui.home.glance.MUSIC_ALBUM_ART_SIZE_DP
 import com.example.pixelclonelauncher.ui.home.glance.MUSIC_APP_BADGE_SIZE_DP
 import com.example.pixelclonelauncher.ui.home.glance.MUSIC_ART_CONTAINER_SIZE_DP
@@ -167,5 +170,50 @@ class GlideLauncherV102Test {
 
         assertTrue(off.isOff)
         assertFalse(off.drawerOpenSpring() is SpringSpec<Float>)
+    }
+
+    @Test
+    fun permissionSetup_persistenceAndBackupDefaultCompatibility() {
+        val defaultSettings = LauncherSettings()
+        assertFalse(defaultSettings.hasCompletedPermissionSetup)
+        assertFalse(defaultSettings.hasPromptedDefaultHome)
+
+        val noneGranted = CorePermissionsStatus(
+            hasLocation = false,
+            hasCalendar = false,
+            hasNotificationAccess = false
+        )
+        val missingNotifOnly = CorePermissionsStatus(
+            hasLocation = true,
+            hasCalendar = true,
+            hasNotificationAccess = false
+        )
+        val allGranted = CorePermissionsStatus(
+            hasLocation = true,
+            hasCalendar = true,
+            hasNotificationAccess = true
+        )
+
+        // First launch with missing permissions -> show setup hub
+        assertTrue(shouldShowPermissionSetup(hasCompletedPermissionSetup = false, status = noneGranted))
+        assertTrue(shouldShowPermissionSetup(hasCompletedPermissionSetup = false, status = missingNotifOnly))
+
+        // Already granted -> skip setup automatically
+        assertFalse(shouldShowPermissionSetup(hasCompletedPermissionSetup = false, status = allGranted))
+
+        // Completed or skipped -> never re-prompt automatically even if revoked
+        assertFalse(shouldShowPermissionSetup(hasCompletedPermissionSetup = true, status = noneGranted))
+        assertFalse(shouldShowPermissionSetup(hasCompletedPermissionSetup = true, status = missingNotifOnly))
+
+        // Batch runtime permission request includes only missing runtime permissions
+        assertEquals(
+            listOf(
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                android.Manifest.permission.READ_CALENDAR
+            ),
+            noneGranted.missingRuntimePermissions()
+        )
+        assertTrue(missingNotifOnly.missingRuntimePermissions().isEmpty())
+        assertTrue(allGranted.missingRuntimePermissions().isEmpty())
     }
 }

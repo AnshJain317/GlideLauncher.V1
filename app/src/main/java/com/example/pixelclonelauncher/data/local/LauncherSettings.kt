@@ -253,8 +253,9 @@ data class LauncherSettings(
     val hydrationLastResetDate: String = "",
     // Backup & Restore (M5)
     val lastBackupTimestampMillis: Long = 0L,
-    // Device-local onboarding flag (never exported/restored in backups)
-    val hasPromptedDefaultHome: Boolean = false
+    // Device-local onboarding flags (never exported/restored in backups)
+    val hasPromptedDefaultHome: Boolean = false,
+    val hasCompletedPermissionSetup: Boolean = false
 )
 
 /**
