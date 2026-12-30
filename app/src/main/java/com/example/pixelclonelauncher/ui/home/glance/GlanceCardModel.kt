@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.example.pixelclonelauncher.data.glance.AlarmGlanceState
 import com.example.pixelclonelauncher.data.glance.BatteryGlanceState
 import com.example.pixelclonelauncher.data.glance.CalendarGlanceState
+import com.example.pixelclonelauncher.data.glance.ClockTimerGlanceState
 import com.example.pixelclonelauncher.data.glance.DeliveryBrand
 import com.example.pixelclonelauncher.data.glance.DeliveryGlanceState
 import com.example.pixelclonelauncher.data.glance.GlanceDemoState
@@ -68,6 +69,10 @@ sealed interface GlanceCardModel {
         override val stableKey = "alarm_upcoming"
     }
 
+    data class ClockTimer(val data: ClockTimerGlanceState) : GlanceCardModel {
+        override val stableKey = "clock_timer_${data.key}"
+    }
+
     data class CalendarEvent(val data: CalendarGlanceState) : GlanceCardModel {
         override val stableKey = "calendar_${data.eventId}"
     }
@@ -120,7 +125,8 @@ fun buildGlanceCards(
     realBattery: BatteryGlanceState,
     demo: GlanceDemoState,
     demoMusic: MusicGlanceState?,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    realClockTimer: ClockTimerGlanceState? = null
 ): List<GlanceCardModel> {
     val cards = mutableListOf<GlanceCardModel>()
 
@@ -153,7 +159,12 @@ fun buildGlanceCards(
 
     // 3. Index 2+ (Strictly Conditional — ONLY when actively in use)
 
-    // 3a. Torch ON
+    // 3a. Live Clock Timer / Active Ringing Alarm notification
+    if (settings.glanceAlarmEnabled && realClockTimer != null) {
+        cards.add(GlanceCardModel.ClockTimer(realClockTimer))
+    }
+
+    // 3b. Torch ON
     if (settings.glanceTorchEnabled && (realTorchOn || demo.demoTorchOn)) {
         cards.add(GlanceCardModel.TorchOn(isDemo = !realTorchOn && demo.demoTorchOn))
     }
@@ -289,4 +300,43 @@ fun buildGlanceCards(
     }
 
     return cards
+}
+
+/**
+ * Resolves the highest-priority active contextual card for one-shot At a Glance auto-switching.
+ *
+ * Priority order:
+ * 1. Active Alarm / Timer ([GlanceCardModel.ClockTimer], [GlanceCardModel.AlarmUpcoming])
+ * 2. Live Update notification ([GlanceCardModel.MapsNavigation], [GlanceCardModel.LiveDelivery], [GlanceCardModel.TorchOn])
+ * 3. Active Media ([GlanceCardModel.MusicNowPlaying] when actively playing or having a live session)
+ *
+ * Returns `(pageIndex, uniqueEventKey)` or `null` when no contextual activity is active.
+ */
+fun highestPriorityActivityCard(cards: List<GlanceCardModel>): Pair<Int, String>? {
+    var bestIndex = -1
+    var bestPriority = Int.MAX_VALUE
+    var bestKey = ""
+
+    cards.forEachIndexed { index, card ->
+        if (index == 0) return@forEachIndexed
+        val candidate: Pair<Int, String>? = when (card) {
+            is GlanceCardModel.ClockTimer -> 1 to "timer:${card.data.key}:${card.data.isRingingAlarm}"
+            is GlanceCardModel.TorchOn -> 2 to "torch:on:${card.isDemo}"
+            is GlanceCardModel.MapsNavigation -> 2 to "maps:${card.data.instruction}"
+            is GlanceCardModel.LiveDelivery -> 2 to "delivery:${card.data.key}"
+            is GlanceCardModel.MusicNowPlaying -> {
+                val music = card.data
+                val key = "music:${music.packageName}:${music.title}"
+                if (music.isPlaying) 3 to key else 4 to key
+            }
+            else -> null
+        }
+        if (candidate != null && candidate.first < bestPriority) {
+            bestPriority = candidate.first
+            bestIndex = index
+            bestKey = candidate.second
+        }
+    }
+
+    return if (bestIndex >= 0) bestIndex to bestKey else null
 }

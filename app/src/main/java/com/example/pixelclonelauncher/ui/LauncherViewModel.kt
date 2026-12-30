@@ -21,12 +21,15 @@ import com.example.pixelclonelauncher.data.glance.HydrationManager
 import com.example.pixelclonelauncher.data.glance.TorchMonitor
 import com.example.pixelclonelauncher.data.glance.WeatherGlanceState
 import com.example.pixelclonelauncher.data.glance.WeatherRepository
+import com.example.pixelclonelauncher.data.local.AnimationSpeed
 import com.example.pixelclonelauncher.data.local.AppLaunchStat
 import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
+import com.example.pixelclonelauncher.data.local.CustomFontEntry
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.DrawerFolder
 import com.example.pixelclonelauncher.data.local.ItemType
+import com.example.pixelclonelauncher.data.local.LauncherFontOption
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
@@ -41,7 +44,9 @@ import com.example.pixelclonelauncher.data.search.ShortcutSearchCache
 import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
+import com.example.pixelclonelauncher.ui.theme.CustomFontStorage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -954,6 +959,51 @@ class LauncherViewModel(
 
     fun setSearchContactsInDrawer(enabled: Boolean) {
         viewModelScope.launch { preferencesDataStore.setSearchContactsInDrawer(enabled) }
+    }
+
+    fun setStayInDrawerAfterAppLaunch(stay: Boolean) {
+        viewModelScope.launch { preferencesDataStore.setStayInDrawerAfterAppLaunch(stay) }
+    }
+
+    fun setLauncherFont(fontKey: String) {
+        viewModelScope.launch { preferencesDataStore.setLauncherFont(fontKey) }
+    }
+
+    fun importCustomFont(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        onResult: (Result<CustomFontEntry>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                CustomFontStorage.importFromUri(context, uri)
+            }
+            result.onSuccess { entry ->
+                val current = preferencesDataStore.settings.first().customFonts
+                val updated = current.filterNot { it.id == entry.id } + entry
+                preferencesDataStore.setCustomFonts(updated)
+                preferencesDataStore.setLauncherFont(entry.id)
+            }
+            onResult(result)
+        }
+    }
+
+    fun deleteCustomFont(context: android.content.Context, entry: CustomFontEntry) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                CustomFontStorage.deleteFont(context, entry)
+            }
+            val currentSettings = preferencesDataStore.settings.first()
+            val updated = currentSettings.customFonts.filterNot { it.id == entry.id }
+            preferencesDataStore.setCustomFonts(updated)
+            if (currentSettings.launcherFont == entry.id) {
+                preferencesDataStore.setLauncherFont(LauncherFontOption.SYSTEM_DEFAULT.storageValue)
+            }
+        }
+    }
+
+    fun setAnimationSpeed(speed: AnimationSpeed) {
+        viewModelScope.launch { preferencesDataStore.setAnimationSpeed(speed) }
     }
 
     fun refreshDrawerShortcuts(force: Boolean = false) {

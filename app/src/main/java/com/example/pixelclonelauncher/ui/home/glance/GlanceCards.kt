@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +60,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import android.os.LocaleList
 import androidx.compose.ui.platform.LocalConfiguration
@@ -72,6 +80,7 @@ import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.glance.AlarmGlanceState
 import com.example.pixelclonelauncher.data.glance.BatteryGlanceState
 import com.example.pixelclonelauncher.data.glance.CalendarGlanceState
+import com.example.pixelclonelauncher.data.glance.ClockTimerGlanceState
 import com.example.pixelclonelauncher.data.glance.DeliveryBrand
 import com.example.pixelclonelauncher.data.glance.DeliveryGlanceState
 import com.example.pixelclonelauncher.data.glance.HydrationGlanceState
@@ -488,7 +497,8 @@ fun MapsNavigationCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 300.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -685,7 +695,8 @@ fun TorchOnCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 260.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -756,7 +767,8 @@ fun LiveDeliveryCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 300.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -921,7 +933,8 @@ fun CalendarEventCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 300.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -1038,7 +1051,8 @@ fun AlarmUpcomingCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 280.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -1099,6 +1113,63 @@ fun AlarmUpcomingCard(
 }
 
 @Composable
+fun ClockTimerCard(
+    data: ClockTimerGlanceState,
+    palette: SmartspacePalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillBg = if (data.isRingingAlarm) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f)
+    } else {
+        palette.chipContainerColor()
+    }
+    val pillFg = if (data.isRingingAlarm) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        palette.chipContentColor()
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .wrapContentWidth()
+            .widthIn(max = 260.dp)
+            .height(46.dp)
+            .expressivePressScale(interactionSource)
+            .clip(RoundedCornerShape(50))
+            .background(pillBg)
+            .border(0.75.dp, palette.chipBorderColor(), RoundedCornerShape(50))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_alarm),
+            contentDescription = null,
+            tint = pillFg,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = if (data.detail.isNotBlank()) "${data.label} • ${data.detail}" else data.label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = pillFg,
+            maxLines = 1,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .basicMarquee()
+        )
+    }
+}
+
+@Composable
 fun MusicNowPlayingCard(
     data: MusicGlanceState,
     palette: SmartspacePalette,
@@ -1107,137 +1178,133 @@ fun MusicNowPlayingCard(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
+    val bodyInteraction = remember { MutableInteractionSource() }
     val albumBitmap = remember(data.albumArt) { data.albumArt?.asImageBitmap() }
-    val appIconBitmap = remember(data.appIcon) { data.appIcon?.asImageBitmap() }
-    val tileShape = if (albumBitmap != null) ExpressiveSquircle16 else ExpressiveCookie8Shape
-    val secondaryLabel = remember(data.artist, data.appName) {
-        listOfNotNull(
-            data.artist.takeIf { it.isNotBlank() },
-            data.appName.takeIf { it.isNotBlank() }
-        ).joinToString(" • ")
-    }
-    val badgeRingColor = if (palette.useDarkText) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        Color(0xFF1A1E26).copy(alpha = 0.85f)
-    }
+    val pillBg = palette.chipContainerColor()
+    val pillFg = palette.chipContentColor()
+    val pillBorder = palette.chipBorderColor()
+    val titleFontSize = if (data.title.length > 18) 11.sp else 13.sp
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
-            .fillMaxWidth()
-            .height(SmartspaceSlotHeight)
-            .padding(horizontal = SmartspaceHorizontalPadding)
-            .expressivePressScale(interactionSource)
+            .wrapContentWidth()
+            .widthIn(max = 240.dp)
+            .height(46.dp)
+            .expressivePressScale(bodyInteraction)
+            .clip(RoundedCornerShape(50))
+            .background(pillBg)
+            .border(0.75.dp, pillBorder, RoundedCornerShape(50))
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = bodyInteraction,
                 indication = null,
                 onClick = onBodyClick
             )
+            .padding(start = 8.dp, end = 4.dp)
     ) {
-        Box(modifier = Modifier.size(48.dp)) {
-            ExpressiveVisualTile(
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                palette = palette,
-                shape = tileShape,
-                sizeDp = 46
-            ) {
-                if (albumBitmap != null) {
-                    Image(
-                        bitmap = albumBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_music_note),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+        // Compact rounded album art thumbnail (28dp)
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.tertiaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            if (albumBitmap != null) {
+                Image(
+                    bitmap = albumBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_music_note),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
             }
-            // 18dp circular active media app icon badge anchored at BottomEnd
-            if (appIconBitmap != null || data.appName.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 1.dp, y = 1.dp)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .border(1.5.dp, badgeRingColor, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (appIconBitmap != null) {
-                        Image(
-                            bitmap = appIconBitmap,
-                            contentDescription = data.appName.ifBlank { null },
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_music_note),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(10.dp)
-                        )
+        }
+
+        // Fixed-cap song title with smooth marquee for long names
+        Text(
+            text = data.title,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = titleFontSize,
+                fontWeight = FontWeight.Medium
+            ),
+            color = pillFg,
+            maxLines = 1,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(horizontal = 2.dp)
+                .basicMarquee()
+        )
+
+        // Pinned Play/Pause & Next controls consuming pointer events cleanly
+        MediaPillControlButton(
+            iconRes = if (data.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+            contentDescription = if (data.isPlaying) "Pause" else "Play",
+            tint = pillFg,
+            onClick = onTogglePlayPause
+        )
+        MediaPillControlButton(
+            iconRes = R.drawable.ic_skip_next,
+            contentDescription = "Next track",
+            tint = pillFg,
+            onClick = onSkipNext
+        )
+    }
+}
+
+@Composable
+private fun MediaPillControlButton(
+    @DrawableRes iconRes: Int,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1200f),
+        label = "mediaBtnScale"
+    )
+    val latestOnClick by androidx.compose.runtime.rememberUpdatedState(onClick)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(32.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    try {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            up.consume()
+                            latestOnClick()
+                        }
+                    } finally {
+                        isPressed = false
                     }
                 }
             }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = data.title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    shadow = palette.textShadow
-                ),
-                color = palette.primaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (secondaryLabel.isNotBlank()) {
-                    Text(
-                        text = secondaryLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 13.sp,
-                            shadow = palette.textShadow
-                        ),
-                        color = palette.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .widthIn(max = 165.dp)
-                            .padding(end = 4.dp)
-                    )
-                }
-                InlineIconChip(
-                    iconRes = if (data.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                    contentDescription = if (data.isPlaying) "Pause" else "Play",
-                    palette = palette,
-                    onClick = onTogglePlayPause
-                )
-                InlineIconChip(
-                    iconRes = R.drawable.ic_skip_next,
-                    contentDescription = "Next track",
-                    palette = palette,
-                    onClick = onSkipNext
-                )
-            }
-        }
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -1268,7 +1335,8 @@ fun HydrationGlanceCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 300.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)
@@ -1398,7 +1466,8 @@ fun BatteryAlertCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .fillMaxWidth()
+            .wrapContentWidth()
+            .widthIn(max = 280.dp)
             .height(SmartspaceSlotHeight)
             .padding(horizontal = SmartspaceHorizontalPadding)
             .expressivePressScale(interactionSource)

@@ -6,11 +6,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.text.format.DateFormat
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -50,11 +56,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
 import com.example.pixelclonelauncher.data.glance.CalendarMonitor
+import com.example.pixelclonelauncher.data.glance.GlanceIntentLauncher
 import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
 import com.example.pixelclonelauncher.data.glance.HydrationManager
 import com.example.pixelclonelauncher.data.glance.LiveMapTileProvider
 import com.example.pixelclonelauncher.data.glance.LiveMapTileResult
 import com.example.pixelclonelauncher.data.local.LauncherSettings
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -93,7 +101,9 @@ fun AtAGlanceSlot(
 
     val weatherState by GlanceLiveBridge.weatherState.collectAsStateWithLifecycle()
     val musicState by GlanceLiveBridge.realMusicState.collectAsStateWithLifecycle()
+    val clockTimer by GlanceLiveBridge.clockTimer.collectAsStateWithLifecycle()
     val deliveryOrders by GlanceLiveBridge.deliveryOrders.collectAsStateWithLifecycle()
+    val motion = LocalLauncherMotion.current
     val mapsNav by GlanceLiveBridge.mapsNavigation.collectAsStateWithLifecycle()
     val isTorchOn by GlanceLiveBridge.isTorchOn.collectAsStateWithLifecycle()
     val calendarEvent by GlanceLiveBridge.calendarEvent.collectAsStateWithLifecycle()
@@ -184,6 +194,7 @@ fun AtAGlanceSlot(
         settings,
         weatherState,
         musicState,
+        clockTimer,
         deliveryOrders,
         mapsNav,
         isTorchOn,
@@ -206,7 +217,8 @@ fun AtAGlanceSlot(
             realBattery = batteryState,
             demo = demoState,
             demoMusic = demoMusic,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            realClockTimer = clockTimer
         )
     }
 
@@ -283,8 +295,17 @@ fun AtAGlanceSlot(
                 data = card.data,
                 palette = palette,
                 onBodyClick = { GlanceLiveBridge.openMusicApp(context) },
-                onTogglePlayPause = { GlanceLiveBridge.togglePlayPause() },
-                onSkipNext = { GlanceLiveBridge.skipNext() }
+                onTogglePlayPause = { GlanceLiveBridge.togglePlayPause(context) },
+                onSkipNext = { GlanceLiveBridge.skipNext(context) }
+            )
+            is GlanceCardModel.ClockTimer -> ClockTimerCard(
+                data = card.data,
+                palette = palette,
+                onClick = {
+                    GlanceIntentLauncher.sendPendingIntentSafely(context, card.data.contentIntent) {
+                        GlanceIntentLauncher.launchPackageOrIntent(context, null, card.data.packageName)
+                    }
+                }
             )
             is GlanceCardModel.AlarmUpcoming -> AlarmUpcomingCard(
                 data = card.data,
@@ -348,6 +369,7 @@ fun AtAGlanceSlot(
                 }
             )
     ) {
+        val swapDuration = motion.cardSwapDurationMs()
         if (cards.size <= 1) {
             // Hide pagination dots when only the primary card is present.
             Box(
@@ -356,22 +378,56 @@ fun AtAGlanceSlot(
                     .height(SmartspaceSlotHeight),
                 contentAlignment = Alignment.CenterStart
             ) {
-                cards.firstOrNull()?.let { renderCard(it) }
+                AnimatedContent(
+                    targetState = cards.firstOrNull(),
+                    transitionSpec = {
+                        (slideInVertically(tween(swapDuration)) { it / 3 } + fadeIn(tween(swapDuration))) togetherWith
+                            (slideOutVertically(tween(swapDuration)) { -it / 3 } + fadeOut(tween(swapDuration)))
+                    },
+                    label = "primaryGlanceSwap"
+                ) { card ->
+                    card?.let { renderCard(it) }
+                }
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { cards.size })
-            val cardSettleSpring = remember {
-                spring<Float>(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 720f
-                )
+            val cardSettleSpring = remember(motion.speed) { motion.pagerSettleSpring() }
+
+            // Track auto-switch event key so each new activity switches once without overriding user swipes.
+            var lastAutoSwitchedEventKey by remember { mutableStateOf<String?>(null) }
+            var lastViewedCardKey by remember { mutableStateOf<String?>(null) }
+
+            val activeCardKeys = remember(cards) { cards.map { it.stableKey } }
+            val topActivity = remember(cards) { highestPriorityActivityCard(cards) }
+
+            LaunchedEffect(pagerState.currentPage, activeCardKeys) {
+                lastViewedCardKey = activeCardKeys.getOrNull(pagerState.currentPage)
             }
 
-            // Smoothly clamp/settle back to a valid index whenever conditional cards disappear.
-            LaunchedEffect(cards.size) {
-                if (pagerState.currentPage >= cards.size) {
-                    val target = (cards.size - 1).coerceAtLeast(0)
+            // 1. Auto-return to card 0 when the currently viewed contextual card is removed,
+            //    or safely clamp if out of bounds.
+            LaunchedEffect(activeCardKeys) {
+                val viewedKey = lastViewedCardKey
+                val viewedStillExists = viewedKey == null || viewedKey in activeCardKeys
+                if (pagerState.currentPage >= cards.size || !viewedStillExists) {
+                    val target = if (!viewedStillExists) 0 else (cards.size - 1).coerceAtLeast(0)
                     pagerState.animateScrollToPage(target, animationSpec = cardSettleSpring)
+                    lastViewedCardKey = activeCardKeys.getOrNull(target)
+                }
+            }
+
+            // 2. Auto-switch once to newly started high-priority activity (Alarm/Timer -> Live Update -> Media).
+            LaunchedEffect(topActivity?.second, activeCardKeys) {
+                val activity = topActivity
+                if (activity == null) {
+                    lastAutoSwitchedEventKey = null
+                    return@LaunchedEffect
+                }
+                val (targetIndex, eventKey) = activity
+                if (eventKey != lastAutoSwitchedEventKey && targetIndex in cards.indices) {
+                    lastAutoSwitchedEventKey = eventKey
+                    pagerState.animateScrollToPage(targetIndex, animationSpec = cardSettleSpring)
+                    lastViewedCardKey = activeCardKeys.getOrNull(targetIndex)
                 }
             }
 
@@ -409,7 +465,17 @@ fun AtAGlanceSlot(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        renderCard(card)
+                        AnimatedContent(
+                            targetState = card,
+                            contentKey = { it.stableKey },
+                            transitionSpec = {
+                                (slideInVertically(tween(swapDuration)) { it / 3 } + fadeIn(tween(swapDuration))) togetherWith
+                                    (slideOutVertically(tween(swapDuration)) { -it / 3 } + fadeOut(tween(swapDuration)))
+                            },
+                            label = "glanceCardContentSwap"
+                        ) { targetCard ->
+                            renderCard(targetCard)
+                        }
                     }
                 }
 

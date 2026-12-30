@@ -55,6 +55,7 @@ import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.ui.components.AppIconTile
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -89,6 +90,7 @@ fun FolderPopup(
     val latestTitlePersist by rememberUpdatedState(onTitlePersist)
     val scope = rememberCoroutineScope()
     val isDarkTheme = isSystemInDarkTheme()
+    val motion = LocalLauncherMotion.current
 
     val dedupedEntries = remember(childItems, allApps) {
         childItems
@@ -141,7 +143,7 @@ fun FolderPopup(
     LaunchedEffect(folderItem.id) {
         animProgress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 820f)
+            animationSpec = motion.folderOpenSpring()
         )
     }
 
@@ -154,7 +156,7 @@ fun FolderPopup(
         scope.launch {
             animProgress.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 80)
+                animationSpec = motion.popupExitSpec()
             )
             onDismiss()
         }
@@ -215,7 +217,7 @@ fun FolderPopup(
                 .wrapContentSize()
                 .graphicsLayer {
                     val p = animProgress.value
-                    val scale = 0.85f + 0.15f * p
+                    val scale = 0.84f + 0.16f * p
                     scaleX = scale
                     scaleY = scale
                 }

@@ -163,6 +163,8 @@ import com.example.pixelclonelauncher.ui.settings.AtAGlanceSettingsActions
 import com.example.pixelclonelauncher.ui.settings.BackupRestoreActions
 import com.example.pixelclonelauncher.ui.settings.SettingsCategory
 import com.example.pixelclonelauncher.ui.settings.SettingsScreen
+import com.example.pixelclonelauncher.ui.theme.LauncherMotionConfig
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
 import com.example.pixelclonelauncher.ui.theme.LocalRawIconLoader
 import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
@@ -170,6 +172,8 @@ import com.example.pixelclonelauncher.ui.theme.NotificationBadgeUiConfig
 import com.example.pixelclonelauncher.ui.theme.PixelCloneLauncherTheme
 import com.example.pixelclonelauncher.ui.theme.ThemedIconConfig
 import com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer
+import com.example.pixelclonelauncher.ui.theme.buildLauncherTypography
+import com.example.pixelclonelauncher.ui.theme.resolveLauncherFontFamily
 import com.example.pixelclonelauncher.ui.theme.resolveThemedIconPalette
 import com.example.pixelclonelauncher.ui.widgets.WidgetActionPopup
 import com.example.pixelclonelauncher.ui.widgets.WidgetPickerSheet
@@ -251,31 +255,54 @@ class MainActivity : ComponentActivity() {
         lastPaletteSignature = computeSystemPaletteSignature(this)
 
         setContent {
-            PixelCloneLauncherTheme(paletteVersion = paletteVersionState) {
-                val viewModel: LauncherViewModel = viewModel(
-                    factory = LauncherViewModel.factory(appContainer)
+            val viewModel: LauncherViewModel = viewModel(
+                factory = LauncherViewModel.factory(appContainer)
+            )
+            activeViewModel = viewModel
+            val rootUiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val activeFontFamily = remember(
+                rootUiState.settings.launcherFont,
+                rootUiState.settings.customFonts
+            ) {
+                resolveLauncherFontFamily(
+                    context = this,
+                    fontKey = rootUiState.settings.launcherFont,
+                    customFonts = rootUiState.settings.customFonts
                 )
-                activeViewModel = viewModel
-                LauncherRoot(
-                    viewModel = viewModel,
-                    homePressSignal = homePressSignal,
-                    isSystemBlurSupported = isCrossWindowBlurSupported,
-                    wallpaperPaletteVersion = paletteVersionState,
-                    onWallpaperPaletteChanged = {
-                        checkAndRefreshSystemPalette(scheduleFollowUp = true)
-                    },
-                    onBlurRadiusChange = ::applyWallpaperBlur,
-                    onSystemBarAppearanceChange = ::applySystemBarAppearance,
-                    onRequestAddWidget = { info, page, cols, rows, cellWDp, cellHDp ->
-                        startAddWidgetFlow(info, page, cols, rows, cellWDp, cellHDp)
-                    },
-                    onRequestReconfigureWidget = { appWidgetId ->
-                        val launched = widgetHostManager.reconfigureWidget(this, appWidgetId)
-                        if (!launched) {
-                            Toast.makeText(this, R.string.action_unavailable, Toast.LENGTH_SHORT).show()
+            }
+            val activeTypography = remember(activeFontFamily) {
+                buildLauncherTypography(activeFontFamily)
+            }
+            val activeMotion = remember(rootUiState.settings.animationSpeed) {
+                LauncherMotionConfig(rootUiState.settings.animationSpeed)
+            }
+
+            CompositionLocalProvider(LocalLauncherMotion provides activeMotion) {
+                PixelCloneLauncherTheme(
+                    paletteVersion = paletteVersionState,
+                    typography = activeTypography
+                ) {
+                    LauncherRoot(
+                        viewModel = viewModel,
+                        homePressSignal = homePressSignal,
+                        isSystemBlurSupported = isCrossWindowBlurSupported,
+                        wallpaperPaletteVersion = paletteVersionState,
+                        onWallpaperPaletteChanged = {
+                            checkAndRefreshSystemPalette(scheduleFollowUp = true)
+                        },
+                        onBlurRadiusChange = ::applyWallpaperBlur,
+                        onSystemBarAppearanceChange = ::applySystemBarAppearance,
+                        onRequestAddWidget = { info, page, cols, rows, cellWDp, cellHDp ->
+                            startAddWidgetFlow(info, page, cols, rows, cellWDp, cellHDp)
+                        },
+                        onRequestReconfigureWidget = { appWidgetId ->
+                            val launched = widgetHostManager.reconfigureWidget(this, appWidgetId)
+                            if (!launched) {
+                                Toast.makeText(this, R.string.action_unavailable, Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -598,6 +625,7 @@ private fun LauncherRoot(
     var settleJob by remember { mutableStateOf<Job?>(null) }
     var focusSearchOnOpen by remember { mutableStateOf(false) }
     var hasAutoFocusedForCurrentOpen by remember { mutableStateOf(false) }
+    var isDrawerSearchFocused by remember { mutableStateOf(false) }
     var openDrawerFolderId by remember { mutableStateOf<String?>(null) }
     var showHomeMenu by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -926,20 +954,11 @@ private fun LauncherRoot(
             }
     }
 
-    val drawerOpenSpring = remember {
-        spring<Float>(
-            dampingRatio = 0.88f,
-            stiffness = 650f
-        )
-    }
-    val drawerCloseSpring = remember {
-        spring<Float>(
-            dampingRatio = 0.90f,
-            stiffness = 760f
-        )
-    }
+    val motion = LocalLauncherMotion.current
+    val drawerOpenSpring = remember(motion.speed) { motion.drawerOpenSpring() }
+    val drawerCloseSpring = remember(motion.speed) { motion.drawerCloseSpring() }
 
-    fun animationsDisabled(): Boolean = runCatching {
+    fun animationsDisabled(): Boolean = motion.isOff || runCatching {
         Settings.Global.getFloat(
             context.contentResolver,
             Settings.Global.ANIMATOR_DURATION_SCALE,
@@ -1146,7 +1165,12 @@ private fun LauncherRoot(
             openDrawerFolderId != null -> openDrawerFolderId = null
             dragController.openFolderId != null -> dragController.openFolderId = null
             showHomeMenu -> showHomeMenu = false
-            uiState.searchQuery.isNotEmpty() -> viewModel.clearSearchQuery()
+            uiState.searchQuery.isNotEmpty() || isDrawerSearchFocused -> {
+                if (uiState.searchQuery.isNotEmpty()) viewModel.clearSearchQuery()
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                isDrawerSearchFocused = false
+            }
             else -> closeDrawer(clearQuery = true)
         }
     }
@@ -1708,9 +1732,9 @@ private fun LauncherRoot(
                 onShortcutClick = { shortcut -> SearchIntents.openPillShortcut(context, shortcut) },
                 modifier = Modifier
                     .then(
-                        if (blurActive && !dragController.isDrawerDragActive && drawerProgress.value > 0.02f) {
+                        if (uiState.settings.enableBackgroundBlur && !dragController.isDrawerDragActive && drawerProgress.value > 0.01f) {
                             Modifier.blur(
-                                radius = (maxHomeBlurDp * drawerProgress.value.coerceIn(0f, 1f)).dp,
+                                radius = (maxHomeBlurDp.coerceAtLeast(24f) * drawerProgress.value.coerceIn(0f, 1f)).dp,
                                 edgeTreatment = BlurredEdgeTreatment.Unbounded
                             )
                         } else {
@@ -1721,10 +1745,10 @@ private fun LauncherRoot(
                         val isDraggingFromDrawer = dragController.isDrawerDragActive
                         val progress = if (isDraggingFromDrawer) 0f else drawerProgress.value.coerceIn(0f, 1f)
                         val menuScale = if (showHomeMenu) 0.94f else 1f
-                        val scale = lerp(1f, 0.96f, progress) * menuScale
+                        val scale = lerp(1f, 0.92f, progress) * menuScale
                         scaleX = scale
                         scaleY = scale
-                        alpha = lerp(1f, 0.55f, progress)
+                        alpha = lerp(1f, 0f, (progress * 1.15f).coerceIn(0f, 1f))
                     }
             )
 
@@ -1820,10 +1844,19 @@ private fun LauncherRoot(
                     onClearSearch = viewModel::clearSearchQuery,
                     onSearchSubmit = {
                         keyboardController?.hide()
+                        val finishDrawerLaunch = {
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
+                        }
                         val firstMatch = uiState.filteredApps.firstOrNull()
                         if (firstMatch != null) {
                             if (viewModel.launchApp(firstMatch, topQuickLaunchBounds, rootView)) {
-                                closeDrawer(clearQuery = true)
+                                finishDrawerLaunch()
                             }
                         } else {
                             val trimmed = uiState.searchQuery.trim()
@@ -1834,26 +1867,26 @@ private fun LauncherRoot(
                             when {
                                 topShortcut != null -> {
                                     if (viewModel.shortcutSearchCache.launchShortcut(context, topShortcut, null, rootView)) {
-                                        closeDrawer(clearQuery = true)
+                                        finishDrawerLaunch()
                                     }
                                 }
                                 topSetting != null -> {
                                     if (UniversalSearchProvider.launchSetting(context, topSetting)) {
-                                        closeDrawer(clearQuery = true)
+                                        finishDrawerLaunch()
                                     }
                                 }
                                 topEvent != null -> {
                                     UniversalSearchProvider.launchCalendarEvent(context, topEvent)
-                                    closeDrawer(clearQuery = true)
+                                    finishDrawerLaunch()
                                 }
                                 topContact != null -> {
                                     if (UniversalSearchProvider.openContact(context, topContact)) {
-                                        closeDrawer(clearQuery = true)
+                                        finishDrawerLaunch()
                                     }
                                 }
                                 trimmed.isNotEmpty() -> {
                                     if (UniversalSearchProvider.launchWebSearch(context, trimmed)) {
-                                        closeDrawer(clearQuery = true)
+                                        finishDrawerLaunch()
                                     }
                                 }
                             }
@@ -1879,46 +1912,97 @@ private fun LauncherRoot(
                     showVoiceButton = speechAvailable,
                     onShortcutClick = { shortcut, bounds ->
                         if (viewModel.shortcutSearchCache.launchShortcut(context, shortcut, bounds, rootView)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onSettingClick = { setting ->
                         if (UniversalSearchProvider.launchSetting(context, setting)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onCalendarEventClick = { event ->
                         UniversalSearchProvider.launchCalendarEvent(context, event)
-                        closeDrawer(clearQuery = true)
+                        if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            isDrawerSearchFocused = false
+                        } else {
+                            closeDrawer(clearQuery = true)
+                        }
                     },
                     onContactClick = { contact ->
                         if (UniversalSearchProvider.openContact(context, contact)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onContactCallClick = { number ->
                         if (UniversalSearchProvider.dialContact(context, number)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onContactMessageClick = { number ->
                         if (UniversalSearchProvider.messageContact(context, number)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onDeepLinkClick = { target ->
                         if (UniversalSearchProvider.launchDeepLink(context, target, uiState.searchQuery)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onTopMatchBoundsChanged = { bounds ->
                         topQuickLaunchBounds = bounds
                     },
+                    onSearchFocusChanged = { focused ->
+                        isDrawerSearchFocused = focused
+                    },
                     getCachedIcon = viewModel::getCachedIcon,
                     loadIcon = viewModel::loadIcon,
                     onAppClick = { app, bounds ->
                         if (viewModel.launchApp(app, bounds, rootView)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     }
                 )
@@ -2009,7 +2093,13 @@ private fun LauncherRoot(
                     onDismiss = { openDrawerFolderId = null },
                     onAppClick = { app, bounds ->
                         if (viewModel.launchApp(app, bounds, rootView)) {
-                            closeDrawer(clearQuery = true)
+                            if (uiState.settings.stayInDrawerAfterAppLaunch) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                isDrawerSearchFocused = false
+                            } else {
+                                closeDrawer(clearQuery = true)
+                            }
                         }
                     },
                     onTitlePersist = { _, newTitle ->
@@ -2368,16 +2458,17 @@ private fun LauncherRoot(
             )
 
             // 7. Settings Hub
+            val settingsAnimMs = motion.settingsTransitionDurationMs()
             AnimatedVisibility(
                 visible = showSettings,
                 enter = slideInVertically(
-                    initialOffsetY = { it / 10 },
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + fadeIn(),
+                    initialOffsetY = { it / 12 },
+                    animationSpec = tween(durationMillis = settingsAnimMs)
+                ) + fadeIn(animationSpec = tween(durationMillis = settingsAnimMs)),
                 exit = slideOutVertically(
-                    targetOffsetY = { it / 12 },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) + fadeOut()
+                    targetOffsetY = { it / 14 },
+                    animationSpec = tween(durationMillis = settingsAnimMs)
+                ) + fadeOut(animationSpec = tween(durationMillis = settingsAnimMs))
             ) {
                 SettingsScreen(
                     settings = uiState.settings,
@@ -2401,6 +2492,11 @@ private fun LauncherRoot(
                     onSaveDrawerFolder = viewModel::upsertDrawerFolder,
                     onDeleteDrawerFolder = viewModel::deleteDrawerFolder,
                     onSetSearchContactsInDrawer = viewModel::setSearchContactsInDrawer,
+                    onSetStayInDrawerAfterAppLaunch = viewModel::setStayInDrawerAfterAppLaunch,
+                    onSetLauncherFont = viewModel::setLauncherFont,
+                    onImportCustomFont = { uri, cb -> viewModel.importCustomFont(context, uri, cb) },
+                    onDeleteCustomFont = { entry -> viewModel.deleteCustomFont(context, entry) },
+                    onSetAnimationSpeed = viewModel::setAnimationSpeed,
                     onSetShowDock = viewModel::setShowDock,
                     onSetDockIconCount = viewModel::setDockIconCount,
                     onSetShowDockBackground = viewModel::setShowDockBackground,

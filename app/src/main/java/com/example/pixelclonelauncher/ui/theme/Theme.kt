@@ -3,6 +3,7 @@ package com.example.pixelclonelauncher.ui.theme
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -72,6 +73,7 @@ fun PixelCloneLauncherTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
     paletteVersion: Int = 0,
+    typography: Typography = Typography,
     content: @Composable () -> Unit
 ) {
     val configuration = LocalConfiguration.current
@@ -101,7 +103,7 @@ fun PixelCloneLauncherTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
+        typography = typography,
         content = content
     )
 }

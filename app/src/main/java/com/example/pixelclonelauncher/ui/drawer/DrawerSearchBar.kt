@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
@@ -54,6 +55,7 @@ fun DrawerSearchBar(
     modifier: Modifier = Modifier,
     hasQuickLaunchMatch: Boolean = false,
     showVoiceButton: Boolean = true,
+    onFocusChanged: (Boolean) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     lowOpacityContrast: Boolean = false
 ) {
@@ -155,6 +157,7 @@ fun DrawerSearchBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
+                    .onFocusChanged { state -> onFocusChanged(state.isFocused) }
             )
         }
 

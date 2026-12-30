@@ -57,6 +57,10 @@ class LauncherPreferencesDataStore(context: Context) {
             showHiddenAppsInSearch = prefs[KEY_SHOW_HIDDEN_APPS_IN_SEARCH] ?: false,
             drawerFolders = decodeDrawerFolders(prefs[KEY_DRAWER_FOLDERS_JSON]),
             searchContactsInDrawer = prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] ?: false,
+            stayInDrawerAfterAppLaunch = prefs[KEY_STAY_IN_DRAWER_AFTER_LAUNCH] ?: true,
+            launcherFont = prefs[KEY_LAUNCHER_FONT] ?: LauncherFontOption.SYSTEM_DEFAULT.storageValue,
+            customFonts = decodeCustomFonts(prefs[KEY_CUSTOM_FONTS_JSON]),
+            animationSpeed = AnimationSpeed.fromStorageValue(prefs[KEY_ANIMATION_SPEED]),
             dockIconCount = (prefs[KEY_DOCK_ICON_COUNT] ?: 5).coerceIn(4, 6),
             showDock = prefs[KEY_SHOW_DOCK] ?: true,
             showDockBackground = prefs[KEY_SHOW_DOCK_BACKGROUND] ?: false,
@@ -196,6 +200,22 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setSearchContactsInDrawer(enabled: Boolean) {
         dataStore.edit { it[KEY_SEARCH_CONTACTS_IN_DRAWER] = enabled }
+    }
+
+    suspend fun setStayInDrawerAfterAppLaunch(stay: Boolean) {
+        dataStore.edit { it[KEY_STAY_IN_DRAWER_AFTER_LAUNCH] = stay }
+    }
+
+    suspend fun setLauncherFont(fontKey: String) {
+        dataStore.edit { it[KEY_LAUNCHER_FONT] = fontKey }
+    }
+
+    suspend fun setCustomFonts(fonts: List<CustomFontEntry>) {
+        dataStore.edit { it[KEY_CUSTOM_FONTS_JSON] = encodeCustomFonts(fonts) }
+    }
+
+    suspend fun setAnimationSpeed(speed: AnimationSpeed) {
+        dataStore.edit { it[KEY_ANIMATION_SPEED] = speed.storageValue }
     }
 
     suspend fun setDockIconCount(count: Int) {
@@ -582,6 +602,9 @@ class LauncherPreferencesDataStore(context: Context) {
             prefs[KEY_SHOW_HIDDEN_APPS_IN_SEARCH] = settings.showHiddenAppsInSearch
             prefs[KEY_DRAWER_FOLDERS_JSON] = encodeDrawerFolders(settings.drawerFolders)
             prefs[KEY_SEARCH_CONTACTS_IN_DRAWER] = settings.searchContactsInDrawer
+            prefs[KEY_STAY_IN_DRAWER_AFTER_LAUNCH] = settings.stayInDrawerAfterAppLaunch
+            prefs[KEY_LAUNCHER_FONT] = LauncherFontOption.sanitizeForBackup(settings.launcherFont)
+            prefs[KEY_ANIMATION_SPEED] = settings.animationSpeed.storageValue
             prefs[KEY_SHOW_DOCK] = settings.showDock
             prefs[KEY_DOCK_ICON_COUNT] = settings.dockIconCount.coerceIn(4, 6)
             prefs[KEY_SHOW_DOCK_BACKGROUND] = settings.showDockBackground
@@ -719,6 +742,10 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_SHOW_HIDDEN_APPS_IN_SEARCH = booleanPreferencesKey("show_hidden_apps_in_search")
         private val KEY_DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         private val KEY_SEARCH_CONTACTS_IN_DRAWER = booleanPreferencesKey("search_contacts_in_drawer")
+        private val KEY_STAY_IN_DRAWER_AFTER_LAUNCH = booleanPreferencesKey("stay_in_drawer_after_app_launch")
+        private val KEY_LAUNCHER_FONT = stringPreferencesKey("launcher_font")
+        private val KEY_CUSTOM_FONTS_JSON = stringPreferencesKey("custom_fonts_json")
+        private val KEY_ANIMATION_SPEED = stringPreferencesKey("animation_speed")
         private val KEY_DOCK_ICON_COUNT = intPreferencesKey("dock_icon_count")
         private val KEY_SHOW_DOCK = booleanPreferencesKey("show_dock")
         private val KEY_SHOW_DOCK_BACKGROUND = booleanPreferencesKey("show_dock_background")
@@ -863,6 +890,43 @@ class LauncherPreferencesDataStore(context: Context) {
             if (rawJson.isNullOrBlank()) return emptyList()
             return runCatching {
                 decodeDrawerFoldersFromJsonArray(JSONArray(rawJson))
+            }.getOrDefault(emptyList())
+        }
+
+        private const val FIELD_FONT_ID = "id"
+        private const val FIELD_FONT_NAME = "displayName"
+        private const val FIELD_FONT_FILE = "fileName"
+
+        fun encodeCustomFonts(fonts: List<CustomFontEntry>): String {
+            val array = JSONArray()
+            fonts.forEach { entry ->
+                if (entry.id.isNotBlank() && entry.fileName.isNotBlank()) {
+                    array.put(
+                        JSONObject()
+                            .put(FIELD_FONT_ID, entry.id)
+                            .put(FIELD_FONT_NAME, entry.displayName.trim().ifEmpty { "Custom Font" })
+                            .put(FIELD_FONT_FILE, entry.fileName)
+                    )
+                }
+            }
+            return array.toString()
+        }
+
+        fun decodeCustomFonts(rawJson: String?): List<CustomFontEntry> {
+            if (rawJson.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val array = JSONArray(rawJson)
+                val result = mutableListOf<CustomFontEntry>()
+                val seenIds = HashSet<String>()
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString(FIELD_FONT_ID, "").trim()
+                    val fileName = obj.optString(FIELD_FONT_FILE, "").trim()
+                    if (id.isEmpty() || fileName.isEmpty() || !seenIds.add(id)) continue
+                    val name = obj.optString(FIELD_FONT_NAME, "Custom Font").trim().ifEmpty { "Custom Font" }
+                    result.add(CustomFontEntry(id = id, displayName = name, fileName = fileName))
+                }
+                result
             }.getOrDefault(emptyList())
         }
     }

@@ -48,7 +48,20 @@ data class MusicGlanceState(
     val appIcon: Bitmap? = null,
     val albumArt: Bitmap? = null,
     val isPlaying: Boolean = false,
-    val hasActiveSession: Boolean = false
+    val hasActiveSession: Boolean = false,
+    val playPauseIntent: PendingIntent? = null,
+    val skipNextIntent: PendingIntent? = null
+)
+
+@Immutable
+data class ClockTimerGlanceState(
+    val key: String,
+    val packageName: String,
+    val label: String,
+    val detail: String,
+    val isRingingAlarm: Boolean = false,
+    val contentIntent: PendingIntent? = null,
+    val postTimeMillis: Long = System.currentTimeMillis()
 )
 
 enum class DeliveryBrand(val packageName: String, val displayName: String, val accentColorArgb: Long) {

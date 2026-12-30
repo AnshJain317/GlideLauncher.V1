@@ -1,9 +1,15 @@
 package com.example.pixelclonelauncher.ui.drawer
 
 import android.graphics.Rect
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,6 +77,7 @@ import com.example.pixelclonelauncher.ui.home.DraggableItemInfo
 import com.example.pixelclonelauncher.ui.home.FolderIcon
 import com.example.pixelclonelauncher.ui.home.LauncherDragController
 import com.example.pixelclonelauncher.ui.home.registerDragItem
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import kotlin.math.roundToInt
 
 /**
@@ -239,6 +246,7 @@ fun AppGrid(
     )
     val longPressCtx = dragController.longPressContext
     val view = LocalView.current
+    val motion = LocalLauncherMotion.current
 
     DisposableEffect(dragController) {
         onDispose {
@@ -291,16 +299,25 @@ fun AppGrid(
                     verticalArrangement = Arrangement.spacedBy(if (hideAppLabels) 14.dp else 10.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .animateContentSize(
+                            animationSpec = tween(durationMillis = motion.durationMs(180))
+                        )
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) {
                                 dragController.drawerGridBoundsRoot = coords.boundsInRoot()
                             }
                         }
                 ) {
-                    if (showSuggestedHeader) {
-                        item(
-                            key = "suggested_apps_row",
-                            span = { GridItemSpan(maxLineSpan) }
+                    item(
+                        key = "suggested_apps_row",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        AnimatedVisibility(
+                            visible = showSuggestedHeader,
+                            enter = fadeIn(tween(motion.durationMs(160))) +
+                                expandVertically(tween(motion.durationMs(180))),
+                            exit = fadeOut(tween(motion.durationMs(120))) +
+                                shrinkVertically(tween(motion.durationMs(160)))
                         ) {
                             SuggestedAppsRow(
                                 suggestedApps = suggestedApps,

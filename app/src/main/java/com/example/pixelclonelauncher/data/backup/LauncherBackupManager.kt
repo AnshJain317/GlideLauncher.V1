@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import com.example.pixelclonelauncher.data.local.AnimationSpeed
 import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.ContainerType
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.ItemType
+import com.example.pixelclonelauncher.data.local.LauncherFontOption
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
@@ -464,6 +466,10 @@ class LauncherBackupManager(
         put("showHiddenAppsInSearch", s.showHiddenAppsInSearch)
         put("drawerFolders", LauncherPreferencesDataStore.encodeDrawerFoldersToJsonArray(s.drawerFolders))
         put("searchContactsInDrawer", s.searchContactsInDrawer)
+        put("stayInDrawerAfterAppLaunch", s.stayInDrawerAfterAppLaunch)
+        // Appearance & Motion (only export built-in font choice for portability)
+        put("launcherFont", LauncherFontOption.sanitizeForBackup(s.launcherFont))
+        put("animationSpeed", s.animationSpeed.storageValue)
         // Dock
         put("showDock", s.showDock)
         put("dockIconCount", s.dockIconCount)
@@ -564,6 +570,13 @@ class LauncherBackupManager(
                 else -> emptyList()
             },
             searchContactsInDrawer = obj.optBoolean("searchContactsInDrawer", d.searchContactsInDrawer),
+            stayInDrawerAfterAppLaunch = obj.optBoolean("stayInDrawerAfterAppLaunch", d.stayInDrawerAfterAppLaunch),
+            launcherFont = LauncherFontOption.sanitizeForBackup(
+                obj.optString("launcherFont", d.launcherFont)
+            ),
+            animationSpeed = AnimationSpeed.fromStorageValue(
+                obj.optString("animationSpeed", d.animationSpeed.storageValue)
+            ),
             showDock = obj.optBoolean("showDock", d.showDock),
             dockIconCount = obj.optInt("dockIconCount", d.dockIconCount).coerceIn(4, 6),
             showDockBackground = obj.optBoolean("showDockBackground", d.showDockBackground),

@@ -78,6 +78,7 @@ import com.example.pixelclonelauncher.data.glance.GlanceIntentLauncher
 import com.example.pixelclonelauncher.data.notifications.NotificationBadgeStore
 import com.example.pixelclonelauncher.data.notifications.NotificationPreviewItem
 import com.example.pixelclonelauncher.data.notifications.PackageNotificationBadge
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -218,24 +219,23 @@ fun AppContextPopup(
     )
 
     // Staggered Material 3 Expressive spring states (Tier 3 = closest to icon, Tier 1 = furthest).
+    val motion = LocalLauncherMotion.current
     var isDismissing by remember(contextState) { mutableStateOf(false) }
     val tier3Progress = remember(contextState) { Animatable(0f) } // Shortcuts OR single card
     val tier2Progress = remember(contextState) { Animatable(0f) } // Labeled actions card
     val tier1Progress = remember(contextState) { Animatable(0f) } // Top icon pill
-    val expressiveSpring = remember {
-        spring<Float>(dampingRatio = 0.82f, stiffness = 820f)
-    }
+    val expressiveSpring = remember(motion.speed) { motion.popupEnterSpring() }
 
     LaunchedEffect(contextState) {
         launch {
             tier3Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
         launch {
-            delay(24L)
+            if (!motion.isOff) delay(20L)
             tier2Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
         launch {
-            delay(48L)
+            if (!motion.isOff) delay(40L)
             tier1Progress.animateTo(1f, animationSpec = expressiveSpring)
         }
     }
@@ -244,7 +244,7 @@ fun AppContextPopup(
         if (isDismissing) return
         isDismissing = true
         scope.launch {
-            val exitSpec = tween<Float>(durationMillis = 80)
+            val exitSpec = motion.popupExitSpec()
             launch { tier1Progress.animateTo(0f, animationSpec = exitSpec) }
             launch { tier2Progress.animateTo(0f, animationSpec = exitSpec) }
             tier3Progress.animateTo(0f, animationSpec = exitSpec)
@@ -333,7 +333,7 @@ fun AppContextPopup(
         // When Drawer App triggers Add to Home / Pin Shortcut, close smoothly immediately.
         val tier1Modifier = Modifier.graphicsLayer {
             val p = tier1Progress.value
-            val scale = 0.82f + 0.18f * p
+            val scale = 0.92f + 0.08f * p
             scaleX = scale
             scaleY = scale
             alpha = p.coerceIn(0f, 1f)
@@ -341,7 +341,7 @@ fun AppContextPopup(
         }
         val tier2Modifier = Modifier.graphicsLayer {
             val p = tier2Progress.value
-            val scale = 0.82f + 0.18f * p
+            val scale = 0.92f + 0.08f * p
             scaleX = scale
             scaleY = scale
             alpha = p.coerceIn(0f, 1f)
@@ -349,7 +349,7 @@ fun AppContextPopup(
         }
         val tier3Modifier = Modifier.graphicsLayer {
             val p = tier3Progress.value
-            val scale = 0.82f + 0.18f * p
+            val scale = 0.92f + 0.08f * p
             scaleX = scale
             scaleY = scale
             alpha = p.coerceIn(0f, 1f)

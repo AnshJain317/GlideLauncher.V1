@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 
 /**
  * Android 17 Pixel-style unified wallpaper-tinted popup card shown when long-pressing empty
@@ -56,10 +57,11 @@ fun HomeLongPressMenu(
     onHomeSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val motion = LocalLauncherMotion.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)),
-        exit = fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)),
+        enter = fadeIn(animationSpec = motion.shortFadeSpec(160)),
+        exit = fadeOut(animationSpec = motion.shortFadeSpec(120)),
         modifier = modifier.fillMaxSize()
     ) {
         Box(
@@ -76,17 +78,14 @@ fun HomeLongPressMenu(
             AnimatedVisibility(
                 visible = visible,
                 enter = scaleIn(
-                    initialScale = 0.88f,
+                    initialScale = 0.92f,
                     transformOrigin = TransformOrigin.Center,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(),
+                    animationSpec = motion.popupEnterSpring()
+                ) + fadeIn(animationSpec = motion.shortFadeSpec(140)),
                 exit = scaleOut(
                     targetScale = 0.92f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) + fadeOut()
+                    animationSpec = motion.popupExitSpec()
+                ) + fadeOut(animationSpec = motion.popupExitSpec())
             ) {
                 Surface(
                     shape = RoundedCornerShape(28.dp),

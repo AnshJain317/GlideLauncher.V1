@@ -1,6 +1,7 @@
 package com.example.pixelclonelauncher.data.glance
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -10,6 +11,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
@@ -104,11 +106,66 @@ class LauncherNotificationListenerService : NotificationListenerService() {
     }
 
     private fun refreshActiveMediaSessions(excludedKey: String? = null) {
-        runCatching {
-            val mgr = mediaSessionManager ?: return
+        val mgr = mediaSessionManager ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager)
+        val fromManager = runCatching {
             val component = ComponentName(this, LauncherNotificationListenerService::class.java)
-            selectBestMediaController(mgr.getActiveSessions(component), excludedKey = excludedKey)
+            mgr?.getActiveSessions(component).orEmpty()
+        }.getOrDefault(emptyList())
+
+        // Also pull MediaSession.Token directly from active media notifications as a resilient fallback.
+        val notificationTokens = extractMediaControllersFromNotifications(excludedKey = excludedKey)
+        val merged = LinkedHashMap<MediaSession.Token, MediaController>()
+        for (c in fromManager) {
+            merged[c.sessionToken] = c
         }
+        for (c in notificationTokens) {
+            merged.putIfAbsent(c.sessionToken, c)
+        }
+        selectBestMediaController(merged.values.toList(), excludedKey = excludedKey)
+    }
+
+    private fun extractMediaControllersFromNotifications(excludedKey: String? = null): List<MediaController> {
+        val notifications = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val list = mutableListOf<MediaController>()
+        for (sbn in notifications) {
+            if (excludedKey != null && sbn.key == excludedKey) continue
+            val extras = sbn.notification?.extras ?: continue
+            val token = if (Build.VERSION.SDK_INT >= 33) {
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) as? MediaSession.Token
+            } ?: continue
+            runCatching { MediaController(this, token) }.getOrNull()?.let { list.add(it) }
+        }
+        return list
+    }
+
+    private fun findMediaFallbackActions(
+        packageName: String,
+        excludedKey: String? = null
+    ): Pair<PendingIntent?, PendingIntent?> {
+        val notifications = runCatching { activeNotifications }.getOrNull().orEmpty()
+        val mediaSbn = notifications.firstOrNull { sbn ->
+            (excludedKey == null || sbn.key != excludedKey) &&
+                sbn.packageName == packageName &&
+                (sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
+                    sbn.notification?.category == Notification.CATEGORY_TRANSPORT)
+        } ?: return null to null
+
+        val actions = mediaSbn.notification?.actions ?: return null to null
+        var playPause: PendingIntent? = null
+        var next: PendingIntent? = null
+        for (action in actions) {
+            val title = action.title?.toString()?.lowercase().orEmpty()
+            val intent = action.actionIntent ?: continue
+            if (playPause == null && (title.contains("pause") || title.contains("play") || title.contains("resume"))) {
+                playPause = intent
+            } else if (next == null && (title.contains("next") || title.contains("skip"))) {
+                next = intent
+            }
+        }
+        return playPause to next
     }
 
     private fun selectBestMediaController(
@@ -216,7 +273,9 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         }
 
         val (appName, appIcon) = GlanceLiveBridge.resolveAppInfo(this, pkg)
+        val (playPauseIntent, skipNextIntent) = findMediaFallbackActions(pkg, excludedKey = excludedKey)
 
+        GlanceLiveBridge.updateMediaFallbackIntents(playPauseIntent, skipNextIntent)
         GlanceLiveBridge.updateMusicState(
             MusicGlanceState(
                 title = title,
@@ -226,7 +285,9 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 appIcon = appIcon,
                 albumArt = art,
                 isPlaying = isPlayingOrBuffering,
-                hasActiveSession = true
+                hasActiveSession = true,
+                playPauseIntent = playPauseIntent,
+                skipNextIntent = skipNextIntent
             )
         )
     }
@@ -237,6 +298,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         val ranking = Ranking()
         val deliveries = mutableListOf<DeliveryGlanceState>()
         var mapsNav: MapsNavigationGlanceState? = null
+        var clockTimer: ClockTimerGlanceState? = null
         val badgeItemsByPkg = LinkedHashMap<String, MutableList<NotificationPreviewItem>>()
         val ownPackage = packageName
 
@@ -254,6 +316,14 @@ class LauncherNotificationListenerService : NotificationListenerService() {
                 val parsed = parseDeliveryNotification(sbn, notification, pkg)
                 if (parsed != null) {
                     deliveries.add(parsed)
+                }
+            } else if (pkg in CLOCK_PACKAGES ||
+                notification.category == Notification.CATEGORY_ALARM ||
+                notification.category == Notification.CATEGORY_STOPWATCH
+            ) {
+                val parsedTimer = parseClockTimerNotification(sbn, notification, pkg)
+                if (parsedTimer != null && (clockTimer == null || parsedTimer.isRingingAlarm)) {
+                    clockTimer = parsedTimer
                 }
             }
 
@@ -302,6 +372,7 @@ class LauncherNotificationListenerService : NotificationListenerService() {
         deliveries.sortByDescending { it.postTimeMillis }
         GlanceLiveBridge.updateDeliveryOrders(deliveries)
         GlanceLiveBridge.updateMapsNavigation(mapsNav)
+        GlanceLiveBridge.updateClockTimer(clockTimer)
         NotificationBadgeStore.updateBadges(badgesMap)
     }
 
@@ -351,6 +422,42 @@ class LauncherNotificationListenerService : NotificationListenerService() {
             maneuverIcon = iconBitmap,
             previewBitmap = previewPicture,
             contentIntent = notification.contentIntent
+        )
+    }
+
+    private fun parseClockTimerNotification(
+        sbn: StatusBarNotification,
+        notification: Notification,
+        pkg: String
+    ): ClockTimerGlanceState? {
+        val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isAlarmCat = notification.category == Notification.CATEGORY_ALARM
+        val isStopwatchCat = notification.category == Notification.CATEGORY_STOPWATCH
+        val fields = extractTextFields(notification)
+        val combined = fields.combinedLower
+        val looksLikeTimerOrAlarm = isAlarmCat ||
+            isStopwatchCat ||
+            combined.contains("timer") ||
+            combined.contains("stopwatch") ||
+            combined.contains("alarm") ||
+            combined.contains("snooz")
+        if (!looksLikeTimerOrAlarm) return null
+        if (!isOngoing && !isAlarmCat && !isStopwatchCat && !combined.contains("snooz")) return null
+
+        val primaryLabel = fields.title.ifBlank { fields.text }.ifBlank { "Clock" }
+        val detail = when {
+            fields.title.isNotBlank() && fields.text.isNotBlank() -> fields.text
+            fields.subText.isNotBlank() -> fields.subText
+            else -> ""
+        }
+        return ClockTimerGlanceState(
+            key = sbn.key,
+            packageName = pkg,
+            label = primaryLabel,
+            detail = detail,
+            isRingingAlarm = isAlarmCat && !combined.contains("upcoming"),
+            contentIntent = notification.contentIntent,
+            postTimeMillis = sbn.postTime
         )
     }
 
@@ -455,6 +562,14 @@ class LauncherNotificationListenerService : NotificationListenerService() {
 
     companion object {
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
+        val CLOCK_PACKAGES = setOf(
+            "com.google.android.deskclock",
+            "com.android.deskclock",
+            "com.sec.android.app.clockpackage",
+            "com.oneplus.deskclock",
+            "com.coloros.alarmclock",
+            "com.oplus.alarmclock"
+        )
         val DELIVERY_PACKAGES = setOf(
             "in.swiggy.android",
             "com.application.zomato",

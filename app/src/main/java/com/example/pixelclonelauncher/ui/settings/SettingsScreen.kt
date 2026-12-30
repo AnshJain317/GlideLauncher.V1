@@ -3,7 +3,9 @@ package com.example.pixelclonelauncher.ui.settings
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,6 +79,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.pixelclonelauncher.R
+import com.example.pixelclonelauncher.data.local.AnimationSpeed
+import com.example.pixelclonelauncher.data.local.CustomFontEntry
 import com.example.pixelclonelauncher.data.local.DoubleTapGesture
 import com.example.pixelclonelauncher.data.local.DrawerFolder
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
@@ -111,6 +115,11 @@ import kotlin.math.roundToInt
         onSaveDrawerFolder: (DrawerFolder) -> Unit = {},
         onDeleteDrawerFolder: (String) -> Unit = {},
         onSetSearchContactsInDrawer: (Boolean) -> Unit = {},
+        onSetStayInDrawerAfterAppLaunch: (Boolean) -> Unit = {},
+        onSetLauncherFont: (String) -> Unit = {},
+        onImportCustomFont: (Uri, (Result<CustomFontEntry>) -> Unit) -> Unit = { _, _ -> },
+        onDeleteCustomFont: (CustomFontEntry) -> Unit = {},
+        onSetAnimationSpeed: (AnimationSpeed) -> Unit = {},
         onSetShowDock: (Boolean) -> Unit,
         onSetDockIconCount: (Int) -> Unit,
         onSetShowDockBackground: (Boolean) -> Unit,
@@ -160,6 +169,8 @@ import kotlin.math.roundToInt
     var showFolderShapeDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var showDrawerFoldersDialog by remember { mutableStateOf(false) }
+    var showFontPickerDialog by remember { mutableStateOf(false) }
+    var showAnimationSpeedDialog by remember { mutableStateOf(false) }
 
     val bottomInsetDp = with(LocalDensity.current) {
         WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(this).toDp()
@@ -211,6 +222,7 @@ import kotlin.math.roundToInt
         onSetHideDrawerLabels,
         onSetShowHiddenAppsInSearch,
         onSetSearchContactsInDrawer,
+        onSetStayInDrawerAfterAppLaunch,
         onSetShowDock,
         onSetDockIconCount,
         onSetShowDockBackground,
@@ -254,6 +266,9 @@ import kotlin.math.roundToInt
             onOpenHiddenAppsManager = { showHiddenAppsDialog = true },
             onOpenDrawerFoldersManager = { showDrawerFoldersDialog = true },
             onSetSearchContactsInDrawer = handleToggleSearchContacts,
+            onSetStayInDrawerAfterAppLaunch = onSetStayInDrawerAfterAppLaunch,
+            onOpenFontPicker = { showFontPickerDialog = true },
+            onOpenAnimationSpeedPicker = { showAnimationSpeedDialog = true },
             onSetShowDock = onSetShowDock,
             onSetDockIconCount = onSetDockIconCount,
             onSetShowDockBackground = onSetShowDockBackground,
@@ -478,6 +493,41 @@ import kotlin.math.roundToInt
             onDismiss = { showDrawerFoldersDialog = false }
         )
     }
+
+    if (showFontPickerDialog) {
+        FontPickerDialog(
+            selectedFontKey = settings.launcherFont,
+            customFonts = settings.customFonts,
+            onSelectFont = onSetLauncherFont,
+            onImportFontUri = { uri ->
+                onImportCustomFont(uri) { result ->
+                    result.onSuccess { entry ->
+                        Toast.makeText(
+                            context,
+                            "Imported font \"${entry.displayName}\"",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            err.message ?: "Invalid or corrupted font file",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            onDeleteCustomFont = onDeleteCustomFont,
+            onDismiss = { showFontPickerDialog = false }
+        )
+    }
+
+    if (showAnimationSpeedDialog) {
+        AnimationSpeedDialog(
+            selected = settings.animationSpeed,
+            onSelect = onSetAnimationSpeed,
+            onDismiss = { showAnimationSpeedDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -665,6 +715,14 @@ private fun SettingsCategoryDetail(
                         RenderSettingEntry(SettingId.DEFAULT_HOME_APP, settings, isSystemBlurSupported, actions)
                     }
                 }
+                item { SettingsSectionHeader("Appearance / Look & Feel") }
+                item {
+                    SettingsCardGroup {
+                        RenderSettingEntry(SettingId.LAUNCHER_FONT, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
+                        RenderSettingEntry(SettingId.ANIMATION_SPEED, settings, isSystemBlurSupported, actions)
+                    }
+                }
                 item { SettingsSectionHeader("Themed Icons") }
                 item {
                     ThemedIconPreviewCard(
@@ -814,6 +872,8 @@ private fun SettingsCategoryDetail(
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.AUTO_OPEN_KEYBOARD, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
+                        RenderSettingEntry(SettingId.STAY_IN_DRAWER_AFTER_LAUNCH, settings, isSystemBlurSupported, actions)
+                        SettingRowDivider()
                         RenderSettingEntry(SettingId.SHOW_SUGGESTED_APPS, settings, isSystemBlurSupported, actions)
                         SettingRowDivider()
                         RenderSettingEntry(SettingId.DRAWER_COLUMNS, settings, isSystemBlurSupported, actions)
@@ -950,6 +1010,25 @@ private fun RenderSettingEntry(
             checked = settings.autoOpenKeyboardInDrawer,
             enabled = settings.showDrawerSearchBar,
             onCheckedChange = actions.onSetAutoOpenKeyboardInDrawer
+        )
+
+        SettingId.STAY_IN_DRAWER_AFTER_LAUNCH -> SettingsSwitchRow(
+            title = "Stay in App Drawer after closing app",
+            subtitle = "Keep the drawer open when launching an app from it; Home still returns to Home screen",
+            checked = settings.stayInDrawerAfterAppLaunch,
+            onCheckedChange = actions.onSetStayInDrawerAfterAppLaunch
+        )
+
+        SettingId.LAUNCHER_FONT -> SettingsChoiceRow(
+            title = "Font",
+            currentValue = resolveFontDisplayName(settings.launcherFont, settings.customFonts),
+            onClick = actions.onOpenFontPicker
+        )
+
+        SettingId.ANIMATION_SPEED -> SettingsChoiceRow(
+            title = "Animation speed",
+            currentValue = settings.animationSpeed.displayName,
+            onClick = actions.onOpenAnimationSpeedPicker
         )
 
         SettingId.SHOW_SUGGESTED_APPS -> SettingsSwitchRow(
@@ -1246,6 +1325,9 @@ private data class SettingsActions(
     val onOpenHiddenAppsManager: () -> Unit,
     val onOpenDrawerFoldersManager: () -> Unit,
     val onSetSearchContactsInDrawer: (Boolean) -> Unit,
+    val onSetStayInDrawerAfterAppLaunch: (Boolean) -> Unit,
+    val onOpenFontPicker: () -> Unit,
+    val onOpenAnimationSpeedPicker: () -> Unit,
     val onSetShowDock: (Boolean) -> Unit,
     val onSetDockIconCount: (Int) -> Unit,
     val onSetShowDockBackground: (Boolean) -> Unit,
@@ -1289,6 +1371,9 @@ private enum class SettingId {
     SHEET_OPACITY,
     SHOW_DRAWER_SEARCH,
     AUTO_OPEN_KEYBOARD,
+    STAY_IN_DRAWER_AFTER_LAUNCH,
+    LAUNCHER_FONT,
+    ANIMATION_SPEED,
     SHOW_SUGGESTED_APPS,
     DRAWER_COLUMNS,
     DRAWER_SECTION_HEADERS,
@@ -1366,6 +1451,27 @@ private fun buildSearchEntries(): List<SearchableSettingEntry> = listOf(
         "Show search bar",
         "Display the Pixel search pill at top of App Drawer",
         "search bar pill drawer google"
+    ),
+    SearchableSettingEntry(
+        SettingId.LAUNCHER_FONT,
+        SettingsCategory.GENERAL_THEMING,
+        "Font",
+        "Choose a built-in typeface or import .ttf / .otf",
+        "font typeface typography custom ttf otf jakarta inter outfit roboto appearance look feel"
+    ),
+    SearchableSettingEntry(
+        SettingId.ANIMATION_SPEED,
+        SettingsCategory.GENERAL_THEMING,
+        "Animation speed",
+        "0.5x Snappy, 1.0x Smooth, or Off",
+        "animation speed motion snappy spring transition 0.5x 1.0x off"
+    ),
+    SearchableSettingEntry(
+        SettingId.STAY_IN_DRAWER_AFTER_LAUNCH,
+        SettingsCategory.APP_DRAWER,
+        "Stay in App Drawer after closing app",
+        "Keep drawer open after launching apps",
+        "stay drawer return open app launch close back"
     ),
     SearchableSettingEntry(
         SettingId.AUTO_OPEN_KEYBOARD,

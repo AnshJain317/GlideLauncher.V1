@@ -74,6 +74,64 @@ enum class DoubleTapGesture(val storageValue: String, val displayName: String) {
 }
 
 /**
+ * Available built-in global fonts for Glide Launcher.
+ * Imported custom fonts use keys prefixed with [CUSTOM_PREFIX].
+ */
+enum class LauncherFontOption(
+    val storageValue: String,
+    val displayName: String,
+    val subtitle: String
+) {
+    SYSTEM_DEFAULT("system_default", "System Default", "Device default font"),
+    GLIDE_GEOMETRIC("glide_geometric", "Glide Geometric", "Plus Jakarta Sans"),
+    CLEAN_SANS("clean_sans", "Clean Sans", "Inter"),
+    MODERN_ROUNDED("modern_rounded", "Modern Rounded", "Outfit"),
+    CLASSIC_ROBOTO("classic_roboto", "Classic Roboto", "Android sans-serif");
+
+    companion object {
+        const val CUSTOM_PREFIX = "custom:"
+
+        fun isCustomFontKey(value: String?): Boolean =
+            !value.isNullOrBlank() && value.startsWith(CUSTOM_PREFIX)
+
+        fun fromStorageValue(value: String?): LauncherFontOption =
+            entries.firstOrNull { it.storageValue == value } ?: SYSTEM_DEFAULT
+
+        fun sanitizeForBackup(value: String?): String =
+            entries.firstOrNull { it.storageValue == value }?.storageValue
+                ?: SYSTEM_DEFAULT.storageValue
+    }
+}
+
+/**
+ * Metadata for a user-imported `.ttf` / `.otf` font stored in app-internal storage.
+ */
+@Immutable
+data class CustomFontEntry(
+    val id: String,
+    val displayName: String,
+    val fileName: String
+)
+
+/**
+ * Global launcher animation speed preset inspired by Pixel Launcher motion curves.
+ */
+enum class AnimationSpeed(
+    val storageValue: String,
+    val displayName: String,
+    val subtitle: String
+) {
+    SNAPPY_05X("snappy_0.5x", "0.5x Snappy", "Fast Pixel-style spring motion (default)"),
+    SMOOTH_10X("smooth_1.0x", "1.0x Smooth", "Relaxed natural spring motion"),
+    OFF("off", "Off", "Instant transitions with no motion");
+
+    companion object {
+        fun fromStorageValue(value: String?): AnimationSpeed =
+            entries.firstOrNull { it.storageValue == value } ?: SNAPPY_05X
+    }
+}
+
+/**
  * User-defined folder inside the App Drawer.
  */
 @Immutable
@@ -102,6 +160,11 @@ data class LauncherSettings(
     val showHiddenAppsInSearch: Boolean = false,
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val searchContactsInDrawer: Boolean = false,
+    val stayInDrawerAfterAppLaunch: Boolean = true,
+    // Appearance & Motion (v1.0.1)
+    val launcherFont: String = LauncherFontOption.SYSTEM_DEFAULT.storageValue,
+    val customFonts: List<CustomFontEntry> = emptyList(),
+    val animationSpeed: AnimationSpeed = AnimationSpeed.SNAPPY_05X,
     // Dock
     val showDock: Boolean = true,
     val dockIconCount: Int = 5,

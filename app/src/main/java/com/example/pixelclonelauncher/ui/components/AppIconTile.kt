@@ -54,6 +54,7 @@ import androidx.compose.ui.zIndex
 import com.example.pixelclonelauncher.data.apps.AppIconSet
 import com.example.pixelclonelauncher.data.apps.AppInfo
 import com.example.pixelclonelauncher.data.local.NotificationBadgeStyle
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 import com.example.pixelclonelauncher.ui.theme.LocalNotificationBadgeConfig
 import com.example.pixelclonelauncher.ui.theme.LocalThemedIconConfig
 import com.example.pixelclonelauncher.ui.theme.rememberThemedIcon
@@ -105,12 +106,13 @@ fun AppIconTile(
     val badgeStyle = badgeStyleOverride ?: badgeConfig.style
     val badgeCount = badgeCountOverride ?: badgeConfig.countForPackage(app.packageName, isAppDrawer = isAppDrawer)
 
+    val motion = LocalLauncherMotion.current
     val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enableClick) 0.94f else 1f,
-        animationSpec = spring(stiffness = 1000f, dampingRatio = 0.78f),
+        targetValue = if (isPressed && enableClick) 0.90f else 1f,
+        animationSpec = motion.pressSpring(),
         label = "appIconPressScale"
     )
 
@@ -139,14 +141,14 @@ fun AppIconTile(
     val popInAlpha = remember(popInTrigger) { Animatable(if (popInTrigger) 0f else 1f) }
     LaunchedEffect(popInTrigger) {
         if (popInTrigger) {
-            popInAlpha.animateTo(1f, animationSpec = tween(durationMillis = 180))
+            popInAlpha.animateTo(1f, animationSpec = tween(durationMillis = motion.durationMs(180)))
         }
     }
     LaunchedEffect(popInTrigger) {
         if (popInTrigger) {
             popInScale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f)
+                animationSpec = motion.popInSpring()
             )
         }
     }

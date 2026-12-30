@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -55,6 +56,7 @@ import com.example.pixelclonelauncher.data.search.DrawerShortcutResult
 import com.example.pixelclonelauncher.data.search.SettingsSearchResult
 import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.ui.home.LauncherDragController
+import com.example.pixelclonelauncher.ui.theme.LocalLauncherMotion
 
 /**
  * Translucent frosted Material 3 Expressive bottom sheet App Drawer over blurred live wallpaper
@@ -97,6 +99,7 @@ fun AppDrawerSheet(
     onContactMessageClick: (String) -> Unit = {},
     onDeepLinkClick: (DeepLinkTarget) -> Unit = {},
     onTopMatchBoundsChanged: (Rect?) -> Unit = {},
+    onSearchFocusChanged: (Boolean) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     hapticFeedbackEnabled: Boolean = true,
     drawerFolders: List<DrawerFolder> = emptyList(),
@@ -159,6 +162,7 @@ fun AppDrawerSheet(
         onDragDeltaPx(delta)
     }
 
+    val motion = LocalLauncherMotion.current
     val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val resolvedOpacity = sheetOpacity.coerceIn(
         LauncherPreferencesDataStore.MIN_OPACITY,
@@ -181,7 +185,7 @@ fun AppDrawerSheet(
     }
     val sheetBackgroundColor by animateColorAsState(
         targetValue = targetBaseColor.copy(alpha = resolvedOpacity),
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = motion.shortFadeSpec(220),
         label = "drawerSheetBg"
     )
     val topRimColor by animateColorAsState(
@@ -190,7 +194,7 @@ fun AppDrawerSheet(
         } else {
             Color.White.copy(alpha = 0.65f)
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = motion.shortFadeSpec(220),
         label = "drawerTopRim"
     )
     val handlePillColor by animateColorAsState(
@@ -199,7 +203,7 @@ fun AppDrawerSheet(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = motion.shortFadeSpec(220),
         label = "drawerHandlePill"
     )
 
@@ -219,7 +223,10 @@ fun AppDrawerSheet(
                 .graphicsLayer {
                     val progress = progressProvider().coerceIn(0f, 1f)
                     val isDraggingFromDrawer = dragController.isDrawerDragActive
+                    val scale = lerpFloat(0.95f, 1f, progress)
                     translationY = (1f - progress) * containerHeightPx
+                    scaleX = scale
+                    scaleY = scale
                     alpha = if (isDraggingFromDrawer) 0f else (progress * 1.45f).coerceIn(0f, 1f)
                 }
                 // Apply status bar inset + 4dp gap BEFORE clipping/background so rounded corners
@@ -274,6 +281,7 @@ fun AppDrawerSheet(
                             focusRequester = focusRequester,
                             hasQuickLaunchMatch = searchQuery.isNotBlank() && apps.isNotEmpty(),
                             showVoiceButton = showVoiceButton,
+                            onFocusChanged = onSearchFocusChanged,
                             isDarkTheme = isDarkTheme,
                             lowOpacityContrast = lowOpacityContrast
                         )

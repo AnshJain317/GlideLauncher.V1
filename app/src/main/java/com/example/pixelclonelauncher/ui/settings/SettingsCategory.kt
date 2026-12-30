@@ -14,7 +14,7 @@ enum class SettingsCategory(
 ) {
     GENERAL_THEMING(
         title = "General & Theming",
-        subtitle = "Themed icons, haptics, status bar & icon packs",
+        subtitle = "Fonts, motion, themed icons, haptics & status bar",
         iconRes = R.drawable.ic_palette
     ),
     HOME_SCREEN(
