@@ -45,6 +45,8 @@ import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.search.UniversalSearchResults
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
 import com.example.pixelclonelauncher.ui.theme.CustomFontStorage
+import com.example.pixelclonelauncher.util.ScreenOffMethod
+import com.example.pixelclonelauncher.util.VisualEffectsMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -256,6 +258,26 @@ class LauncherViewModel(
                 }
             }
         }
+        // Immediately drop uninstalled packages from Home grid, Dock, and Folders
+        // (and unwrap any folder left with fewer than 2 items) without restarting the launcher.
+        viewModelScope.launch {
+            appRepository.packageRemovedEvents.collect { removedPkg ->
+                workspaceMutex.withLock {
+                    val existing = workspaceItemDao.getAllItemsOnce()
+                    val affectedFolderIds = existing
+                        .filter { it.packageName == removedPkg && it.folderId != null }
+                        .mapNotNull { it.folderId }
+                        .distinct()
+                    workspaceItemDao.deleteAppItemsByPackageName(removedPkg)
+                    if (affectedFolderIds.isNotEmpty()) {
+                        val afterDelete = workspaceItemDao.getAllItemsOnce()
+                        for (fid in affectedFolderIds) {
+                            unwrapFolderIfNeeded(afterDelete, fid)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun seedWorkspaceItems(allApps: List<AppInfo>) {
@@ -385,6 +407,10 @@ class LauncherViewModel(
     }
 
     fun getCachedIcon(app: AppInfo): AppIconSet? = appRepository.getCachedIcon(app)
+
+    fun prewarmAllIcons(priorityApps: List<AppInfo>, concurrency: Int = 2) {
+        appRepository.prewarmAllIcons(priorityApps = priorityApps, concurrency = concurrency)
+    }
 
     fun getRawIconDrawable(app: AppInfo): android.graphics.drawable.Drawable? =
         appRepository.getRawIconDrawable(app)
@@ -1004,6 +1030,14 @@ class LauncherViewModel(
 
     fun setAnimationSpeed(speed: AnimationSpeed) {
         viewModelScope.launch { preferencesDataStore.setAnimationSpeed(speed) }
+    }
+
+    fun setVisualEffectsMode(mode: VisualEffectsMode) {
+        viewModelScope.launch { preferencesDataStore.setVisualEffectsMode(mode) }
+    }
+
+    fun setScreenOffMethod(method: ScreenOffMethod) {
+        viewModelScope.launch { preferencesDataStore.setScreenOffMethod(method) }
     }
 
     fun refreshDrawerShortcuts(force: Boolean = false) {

@@ -82,6 +82,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.glance.AlarmGlanceState
 import com.example.pixelclonelauncher.data.glance.BatteryGlanceState
@@ -1185,7 +1188,13 @@ fun ClockTimerCard(
             maxLines = 1,
             modifier = Modifier
                 .weight(1f, fill = false)
-                .basicMarquee()
+                .then(
+                    if (LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)) {
+                        Modifier.basicMarquee()
+                    } else {
+                        Modifier
+                    }
+                )
         )
     }
 }
@@ -1417,14 +1426,18 @@ fun MusicNowPlayingCard(
                                 titleMayOverflow = overflows
                             }
                         },
-                        modifier = Modifier.basicMarquee(
-                            iterations = Int.MAX_VALUE,
-                            animationMode = MarqueeAnimationMode.Immediately,
-                            repeatDelayMillis = MUSIC_MARQUEE_REPEAT_DELAY_MS,
-                            initialDelayMillis = MUSIC_MARQUEE_INITIAL_DELAY_MS,
-                            spacing = MarqueeSpacing.fractionOfContainer(MUSIC_MARQUEE_SPACING_FRACTION),
-                            velocity = MUSIC_MARQUEE_VELOCITY_DP.dp
-                        )
+                        modifier = if (LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.STARTED)) {
+                            Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                animationMode = MarqueeAnimationMode.Immediately,
+                                repeatDelayMillis = MUSIC_MARQUEE_REPEAT_DELAY_MS,
+                                initialDelayMillis = MUSIC_MARQUEE_INITIAL_DELAY_MS,
+                                spacing = MarqueeSpacing.fractionOfContainer(MUSIC_MARQUEE_SPACING_FRACTION),
+                                velocity = MUSIC_MARQUEE_VELOCITY_DP.dp
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                 }
 

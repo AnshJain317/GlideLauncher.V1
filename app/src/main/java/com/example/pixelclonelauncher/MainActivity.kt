@@ -92,6 +92,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -139,11 +140,17 @@ import com.example.pixelclonelauncher.data.local.WorkspaceGridOccupancy
 import com.example.pixelclonelauncher.data.local.WorkspaceItemEntity
 import com.example.pixelclonelauncher.data.search.UniversalSearchProvider
 import com.example.pixelclonelauncher.data.widgets.WidgetHostManager
-import com.example.pixelclonelauncher.service.LauncherAccessibilityService
 import com.example.pixelclonelauncher.ui.LauncherViewModel
 import com.example.pixelclonelauncher.ui.components.AppIconTile
 import com.example.pixelclonelauncher.ui.components.DefaultHomePromptDialog
+import com.example.pixelclonelauncher.util.AppUninstallHelper
 import com.example.pixelclonelauncher.util.DefaultHomeHelper
+import com.example.pixelclonelauncher.util.DevicePerformanceDetector
+import com.example.pixelclonelauncher.util.DevicePerformanceProfile
+import com.example.pixelclonelauncher.util.DisplayRefreshProfile
+import com.example.pixelclonelauncher.util.RefreshRateController
+import com.example.pixelclonelauncher.util.ScreenOffController
+import com.example.pixelclonelauncher.util.ScreenOffMethod
 import com.example.pixelclonelauncher.ui.drawer.AppDrawerSheet
 import com.example.pixelclonelauncher.ui.home.ActiveDrag
 import com.example.pixelclonelauncher.ui.home.ActiveDragLayer
@@ -202,6 +209,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var widgetHostManager: WidgetHostManager
+    private lateinit var refreshRateController: RefreshRateController
     private var activeViewModel: LauncherViewModel? = null
 
     private var pendingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -251,6 +259,7 @@ class MainActivity : ComponentActivity() {
 
         val appContainer = (application as PixelCloneLauncherApp).appContainer
         widgetHostManager = appContainer.widgetHostManager
+        refreshRateController = appContainer.refreshRateController
         activeViewModel = ViewModelProvider(
             this,
             LauncherViewModel.factory(appContainer)
@@ -264,6 +273,18 @@ class MainActivity : ComponentActivity() {
             )
             activeViewModel = viewModel
             val rootUiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val refreshProfile by refreshRateController.profile.collectAsStateWithLifecycle()
+            val performanceProfile = remember(
+                rootUiState.settings.visualEffectsMode,
+                isCrossWindowBlurSupported,
+                refreshProfile.isPowerSaveMode,
+                refreshProfile.currentRefreshRateHz
+            ) {
+                DevicePerformanceDetector.evaluate(
+                    context = this,
+                    mode = rootUiState.settings.visualEffectsMode
+                )
+            }
             val activeFontFamily = remember(
                 rootUiState.settings.launcherFont,
                 rootUiState.settings.customFonts
@@ -277,8 +298,22 @@ class MainActivity : ComponentActivity() {
             val activeTypography = remember(activeFontFamily) {
                 buildLauncherTypography(activeFontFamily)
             }
-            val activeMotion = remember(rootUiState.settings.animationSpeed) {
-                LauncherMotionConfig(rootUiState.settings.animationSpeed)
+            val activeMotion = remember(
+                rootUiState.settings.animationSpeed,
+                refreshProfile.tier
+            ) {
+                LauncherMotionConfig(
+                    speed = rootUiState.settings.animationSpeed,
+                    refreshRateTier = refreshProfile.tier
+                )
+            }
+
+            LaunchedEffect(refreshProfile, rootUiState.settings.animationSpeed) {
+                RefreshRateController.applyPreferredRefreshRate(
+                    window = window,
+                    profile = refreshProfile,
+                    animationSpeed = rootUiState.settings.animationSpeed
+                )
             }
 
             CompositionLocalProvider(LocalLauncherMotion provides activeMotion) {
@@ -290,6 +325,8 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         homePressSignal = homePressSignal,
                         isSystemBlurSupported = isCrossWindowBlurSupported,
+                        performanceProfile = performanceProfile,
+                        displayRefreshProfile = refreshProfile,
                         wallpaperPaletteVersion = paletteVersionState,
                         onWallpaperPaletteChanged = {
                             checkAndRefreshSystemPalette(scheduleFollowUp = true)
@@ -357,10 +394,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         widgetHostManager.startListening()
+        refreshRateController.start()
     }
 
     override fun onResume() {
         super.onResume()
+        // Defensive recovery in case process was killed while ScreenOffActivity lowered timeout.
+        ScreenOffController.restoreTimeoutIfNeeded(this)
+        refreshRateController.refresh()
         checkAndRefreshSystemPalette(scheduleFollowUp = true)
     }
 
@@ -371,6 +412,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         mainHandler.removeCallbacks(delayedPaletteCheckRunnable)
+        refreshRateController.stop()
         widgetHostManager.stopListening()
         super.onStop()
     }
@@ -590,6 +632,8 @@ private fun LauncherRoot(
     viewModel: LauncherViewModel,
     homePressSignal: Int,
     isSystemBlurSupported: Boolean,
+    performanceProfile: DevicePerformanceProfile,
+    displayRefreshProfile: DisplayRefreshProfile,
     wallpaperPaletteVersion: Int,
     onWallpaperPaletteChanged: () -> Unit,
     onBlurRadiusChange: (Int) -> Unit,
@@ -634,7 +678,7 @@ private fun LauncherRoot(
     var showHomeMenu by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var settingsInitialCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
-    var showLockAccessibilityDialog by remember { mutableStateOf(false) }
+    var showScreenOffSetupDialog by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
     var widgetPickerFilterPkg by remember { mutableStateOf<String?>(null) }
     var widgetPickerFilterLabel by remember { mutableStateOf<String?>(null) }
@@ -807,7 +851,22 @@ private fun LauncherRoot(
         }
     }
 
-    val blurActive = uiState.settings.enableBackgroundBlur && isSystemBlurSupported
+    val blurActive = uiState.settings.enableBackgroundBlur && performanceProfile.blurAllowed
+
+    // Right after the Home screen's first frame renders, warm ALL installed app icons
+    // (Dock, Home, Suggested, then A–Z Drawer) into RAM + disk cache with bounded concurrency.
+    var hasStartedPrewarm by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.allApps.isNotEmpty(), uiState.dockApps.size) {
+        if (!hasStartedPrewarm && uiState.allApps.isNotEmpty()) {
+            hasStartedPrewarm = true
+            withFrameNanos { }
+            val priority = uiState.dockApps + uiState.suggestedApps
+            viewModel.prewarmAllIcons(
+                priorityApps = priority,
+                concurrency = performanceProfile.maxPrewarmConcurrency
+            )
+        }
+    }
     val maxBlurRadiusPx = uiState.settings.drawerBlurRadiusPx.coerceIn(
         LauncherPreferencesDataStore.MIN_BLUR_RADIUS_PX,
         LauncherPreferencesDataStore.MAX_BLUR_RADIUS_PX
@@ -964,6 +1023,7 @@ private fun LauncherRoot(
         snapshotFlow { gridState.isScrollInProgress }
             .distinctUntilChanged()
             .collect { scrolling ->
+                RefreshRateController.trySetFrameRateCategoryHigh(rootView, scrolling)
                 if (scrolling && drawerProgress.value > 0f) {
                     focusManager.clearFocus()
                     keyboardController?.hide()
@@ -1443,22 +1503,13 @@ private fun LauncherRoot(
         val performSwipeDownGesture: () -> Unit = {
             when (latestSettings.swipeDownGesture) {
                 SwipeDownGesture.EXPAND_NOTIFICATIONS -> {
-                    val expanded = LauncherAccessibilityService.performExpandNotifications() ||
-                        SearchIntents.tryExpandNotificationsViaStatusBar(context)
+                    val expanded = SearchIntents.tryExpandNotificationsViaStatusBar(context)
                     if (!expanded) {
-                        scope.launch {
-                            val result = snackbarHostState.showSnackbar(
-                                message = "Enable Accessibility Service to expand notifications",
-                                actionLabel = "Enable",
-                                duration = SnackbarDuration.Short
-                            )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                runCatching { context.startActivity(intent) }
-                            }
-                        }
+                        Toast.makeText(
+                            context,
+                            "Unable to expand notifications on this device",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
                 SwipeDownGesture.OPEN_APP_SEARCH -> openDrawer(requestSearchFocus = true)
@@ -1728,9 +1779,12 @@ private fun LauncherRoot(
                 onEmptySpaceDoubleTap = {
                     when (uiState.settings.doubleTapGesture) {
                         DoubleTapGesture.LOCK_SCREEN -> {
-                            val locked = LauncherAccessibilityService.performLockScreen()
-                            if (!locked) {
-                                showLockAccessibilityDialog = true
+                            val triggered = ScreenOffController.triggerScreenOff(
+                                context = context,
+                                method = uiState.settings.screenOffMethod
+                            )
+                            if (!triggered) {
+                                showScreenOffSetupDialog = true
                             }
                         }
                         DoubleTapGesture.OPEN_APP_SEARCH -> openDrawer(requestSearchFocus = true)
@@ -2129,11 +2183,7 @@ private fun LauncherRoot(
                     onAppInfoClick = {
                         val pkg = activeLongPress.packageName
                         if (!pkg.isNullOrBlank()) {
-                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", pkg, null)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { context.startActivity(intent) }
+                            AppUninstallHelper.openAppInfo(context, pkg)
                         }
                         dragController.longPressContext = null
                     },
@@ -2144,11 +2194,12 @@ private fun LauncherRoot(
                     onUninstallClick = {
                         val pkg = activeLongPress.packageName
                         if (!pkg.isNullOrBlank()) {
-                            val intent = Intent(Intent.ACTION_DELETE).apply {
-                                data = Uri.fromParts("package", pkg, null)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { context.startActivity(intent) }
+                            AppUninstallHelper.uninstallApp(
+                                context = context,
+                                packageName = pkg,
+                                userHandle = activeLongPress.app?.userHandle,
+                                knownCanUninstall = activeLongPress.app?.canUninstall
+                            )
                         }
                         dragController.longPressContext = null
                     },
@@ -2504,6 +2555,10 @@ private fun LauncherRoot(
                     onImportCustomFont = { uri, cb -> viewModel.importCustomFont(context, uri, cb) },
                     onDeleteCustomFont = { entry -> viewModel.deleteCustomFont(context, entry) },
                     onSetAnimationSpeed = viewModel::setAnimationSpeed,
+                    onSetVisualEffectsMode = viewModel::setVisualEffectsMode,
+                    displayRefreshProfile = displayRefreshProfile,
+                    performanceTierLabel = "${performanceProfile.tier.displayName} (${performanceProfile.reason})",
+                    onSetScreenOffMethod = viewModel::setScreenOffMethod,
                     onSetShowDock = viewModel::setShowDock,
                     onSetDockIconCount = viewModel::setDockIconCount,
                     onSetShowDockBackground = viewModel::setShowDockBackground,
@@ -2652,30 +2707,41 @@ private fun LauncherRoot(
                 )
             }
 
-            if (showLockAccessibilityDialog) {
+            if (showScreenOffSetupDialog) {
+                val isAdminMode = uiState.settings.screenOffMethod == ScreenOffMethod.DEVICE_ADMIN
                 AlertDialog(
-                    onDismissRequest = { showLockAccessibilityDialog = false },
-                    title = { Text("Enable Accessibility Service") },
+                    onDismissRequest = { showScreenOffSetupDialog = false },
+                    title = {
+                        Text(
+                            if (isAdminMode) "Enable Device Admin"
+                            else "Allow Modify System Settings"
+                        )
+                    },
                     text = {
                         Text(
-                            "To lock the screen on double-tap without root, enable Glide Launcher Gestures in Accessibility settings. It cannot read screen content."
+                            if (isAdminMode) {
+                                "To lock instantly on double-tap, enable Device Admin. Android will require your PIN/pattern on next unlock, and Device Admin must be disabled before uninstalling Glide Launcher."
+                            } else {
+                                "Banking-Safe Screen Timeout temporarily lowers screen timeout to 1 second on a black screen and restores your original timeout automatically—keeping fingerprint/face unlock and banking apps like BHIM & SBI YONO working cleanly."
+                            }
                         )
                     },
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                showLockAccessibilityDialog = false
-                                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                showScreenOffSetupDialog = false
+                                if (isAdminMode) {
+                                    ScreenOffController.openDeviceAdminActivation(context)
+                                } else {
+                                    ScreenOffController.openWriteSettingsScreen(context)
                                 }
-                                runCatching { context.startActivity(intent) }
                             }
                         ) {
-                            Text("Open Accessibility Settings")
+                            Text(if (isAdminMode) "Enable Device Admin" else "Grant Permission")
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showLockAccessibilityDialog = false }) {
+                        TextButton(onClick = { showScreenOffSetupDialog = false }) {
                             Text("Cancel")
                         }
                     }

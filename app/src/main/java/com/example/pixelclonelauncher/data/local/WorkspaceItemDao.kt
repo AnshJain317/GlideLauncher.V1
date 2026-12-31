@@ -38,6 +38,9 @@ interface WorkspaceItemDao {
     @Query("DELETE FROM workspace_items WHERE folderId = :folderId")
     suspend fun deleteByFolderId(folderId: String)
 
+    @Query("DELETE FROM workspace_items WHERE packageName = :packageName AND type != 'WIDGET'")
+    suspend fun deleteAppItemsByPackageName(packageName: String)
+
     @Query("DELETE FROM workspace_items")
     suspend fun clearAllItems()
 

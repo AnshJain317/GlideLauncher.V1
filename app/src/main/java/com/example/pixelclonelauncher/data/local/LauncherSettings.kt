@@ -1,6 +1,8 @@
 package com.example.pixelclonelauncher.data.local
 
 import androidx.compose.runtime.Immutable
+import com.example.pixelclonelauncher.util.ScreenOffMethod
+import com.example.pixelclonelauncher.util.VisualEffectsMode
 
 /**
  * Available search providers for the bottom Dock Search Pill.
@@ -161,10 +163,11 @@ data class LauncherSettings(
     val drawerFolders: List<DrawerFolder> = emptyList(),
     val searchContactsInDrawer: Boolean = false,
     val stayInDrawerAfterAppLaunch: Boolean = true,
-    // Appearance & Motion (v1.0.1)
+    // Appearance & Motion (v1.0.1 / v1.0.3)
     val launcherFont: String = LauncherFontOption.SYSTEM_DEFAULT.storageValue,
     val customFonts: List<CustomFontEntry> = emptyList(),
     val animationSpeed: AnimationSpeed = AnimationSpeed.SNAPPY_05X,
+    val visualEffectsMode: VisualEffectsMode = VisualEffectsMode.AUTO,
     // Dock
     val showDock: Boolean = true,
     val dockIconCount: Int = 5,
@@ -200,9 +203,10 @@ data class LauncherSettings(
     // Widgets (M4)
     val widgetCornerRadiusDp: Int = 20,
     val widgetPaddingDp: Int = 4,
-    // Home Gestures (M3)
+    // Home Gestures (M3 / v1.0.3)
     val swipeDownGesture: SwipeDownGesture = SwipeDownGesture.EXPAND_NOTIFICATIONS,
     val doubleTapGesture: DoubleTapGesture = DoubleTapGesture.LOCK_SCREEN,
+    val screenOffMethod: ScreenOffMethod = ScreenOffMethod.BANKING_SAFE_TIMEOUT,
     // At a Glance Cards (M3)
     val glanceWeatherEnabled: Boolean = true,
     val glanceTempUnitFahrenheit: Boolean = false,

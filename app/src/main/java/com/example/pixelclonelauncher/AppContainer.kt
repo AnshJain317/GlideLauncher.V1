@@ -8,9 +8,11 @@ import com.example.pixelclonelauncher.data.backup.LauncherBackupManager
 import com.example.pixelclonelauncher.data.glance.AlarmMonitor
 import com.example.pixelclonelauncher.data.glance.BatteryMonitor
 import com.example.pixelclonelauncher.data.glance.CalendarMonitor
+import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
 import com.example.pixelclonelauncher.data.glance.HydrationManager
 import com.example.pixelclonelauncher.data.glance.TorchMonitor
 import com.example.pixelclonelauncher.data.glance.WeatherRepository
+import com.example.pixelclonelauncher.util.RefreshRateController
 import com.example.pixelclonelauncher.data.local.LauncherDatabase
 import com.example.pixelclonelauncher.data.local.LauncherPreferencesDataStore
 import com.example.pixelclonelauncher.data.search.ShortcutSearchCache
@@ -35,9 +37,16 @@ class AppContainer(context: Context) {
     ).roundToInt().coerceAtLeast(96)
 
     val iconCache = AppIconCache(
+        context = appContext,
         iconSizePx = iconSizePx,
         iconDensityDpi = appContext.resources.displayMetrics.densityDpi
-    )
+    ).also { sharedCache ->
+        GlanceLiveBridge.attachSharedIconCache(sharedCache)
+    }
+
+    val refreshRateController by lazy {
+        RefreshRateController(appContext)
+    }
 
     val appRepository = AppRepository(
         context = appContext,

@@ -25,11 +25,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.text.Collator
+import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -57,8 +64,14 @@ class AppRepository(
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _packageRemovedEvents = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val packageRemovedEvents: SharedFlow<String> = _packageRemovedEvents.asSharedFlow()
+
     @Volatile
     private var activityInfoMap: Map<String, LauncherActivityInfo> = emptyMap()
+
+    @Volatile
+    private var prewarmAllJob: Job? = null
 
     private val callbackThread = HandlerThread("LauncherAppsCallbackThread").apply { start() }
     private val callbackHandler = Handler(callbackThread.looper)
@@ -66,21 +79,21 @@ class AppRepository(
     @Volatile
     private var reloadJob: Job? = null
 
-    private val packageReceiver = PackageChangeReceiver { packageName, _ ->
-        handlePackageChange(packageName)
+    private val packageReceiver = PackageChangeReceiver { packageName, isRemoved ->
+        handlePackageChange(packageName, isTrulyRemoved = isRemoved)
     }
 
     private val launcherAppsCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
-            handlePackageChange(packageName)
+            handlePackageChange(packageName, isTrulyRemoved = true)
         }
 
         override fun onPackageAdded(packageName: String, user: UserHandle) {
-            handlePackageChange(packageName)
+            handlePackageChange(packageName, isTrulyRemoved = false)
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
-            handlePackageChange(packageName)
+            handlePackageChange(packageName, isTrulyRemoved = false)
         }
 
         override fun onPackagesAvailable(
@@ -113,10 +126,20 @@ class AppRepository(
         scheduleReload(immediate = true)
     }
 
-    private fun handlePackageChange(packageName: String?) {
+    private fun handlePackageChange(packageName: String?, isTrulyRemoved: Boolean) {
         if (!packageName.isNullOrBlank()) {
             iconCache.evictPackage(packageName)
             com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer.evictPackage(packageName)
+            com.example.pixelclonelauncher.data.glance.GlanceLiveBridge.evictAppInfoCache(packageName)
+            if (isTrulyRemoved) {
+                // Immediately drop the uninstalled package from the live App Drawer snapshot
+                // so removal feels instantaneous without waiting for full PackageManager reload.
+                val current = _apps.value
+                if (current.any { it.packageName == packageName }) {
+                    _apps.value = current.filterNot { it.packageName == packageName }
+                }
+                _packageRemovedEvents.tryEmit(packageName)
+            }
         }
         scheduleReload()
     }
@@ -203,7 +226,7 @@ class AppRepository(
     suspend fun loadIcon(app: AppInfo): AppIconSet? {
         iconCache.getCached(app.componentKey)?.let { return it }
         val activityInfo = activityInfoMap[app.componentKey] ?: return null
-        return iconCache.getOrLoad(activityInfo, app.componentKey, externalScope)
+        return iconCache.getOrLoad(activityInfo, app, externalScope)
     }
 
     /** Pre-warms icon cache for a small set of immediately visible apps (dock, suggested row). */
@@ -214,10 +237,48 @@ class AppRepository(
                 if (iconCache.getCached(app.componentKey) == null) {
                     val info = activityInfoMap[app.componentKey]
                     if (info != null) {
-                        iconCache.loadOffMain(info, app.componentKey)
+                        iconCache.loadOffMain(info, app)
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Low-priority bounded-concurrency pre-warmer that loads Dock, Home, and A–Z App Drawer icons
+     * into RAM + disk cache right after Home's first frame draws, using at most [concurrency] IO
+     * workers so it never starves UI threads on mid-range Helio G80/G88 hardware.
+     */
+    fun prewarmAllIcons(priorityApps: List<AppInfo>, concurrency: Int = 2) {
+        val allApps = _apps.value
+        if (allApps.isEmpty()) return
+
+        val ordered = LinkedHashMap<String, AppInfo>(allApps.size)
+        for (app in priorityApps) {
+            ordered.putIfAbsent(app.componentKey, app)
+        }
+        for (app in allApps) {
+            ordered.putIfAbsent(app.componentKey, app)
+        }
+        val targets = ordered.values.filter { iconCache.getCached(it.componentKey) == null }
+        if (targets.isEmpty()) return
+
+        prewarmAllJob?.cancel()
+        val maxWorkers = concurrency.coerceIn(1, 3)
+        prewarmAllJob = externalScope.launch(Dispatchers.IO) {
+            val semaphore = Semaphore(maxWorkers)
+            targets.map { app ->
+                launch {
+                    semaphore.withPermit {
+                        if (iconCache.getCached(app.componentKey) == null) {
+                            val info = activityInfoMap[app.componentKey]
+                            if (info != null) {
+                                iconCache.loadOffMain(info, app)
+                            }
+                        }
+                    }
+                }
+            }.joinAll()
         }
     }
 
@@ -318,7 +379,24 @@ class AppRepository(
                 newActivityMap[key] = info
 
                 val label = info.label?.toString()?.trim().orEmpty().ifEmpty { packageName }
-                val isSystemApp = (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val flags = info.applicationInfo.flags
+                val isSystemApp = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isUpdatedSystemApp = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                val pkgInfo = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageInfo(packageName, 0)
+                    }
+                }.getOrNull()
+                val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo?.longVersionCode ?: 0L
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo?.versionCode?.toLong() ?: 0L
+                }
+                val lastUpdateTime = pkgInfo?.lastUpdateTime ?: 0L
                 loaded.add(
                     AppInfo(
                         label = label,
@@ -327,7 +405,12 @@ class AppRepository(
                         userHandle = profile,
                         isWorkProfile = isWork,
                         isSystemApp = isSystemApp,
-                        componentKey = key
+                        isUpdatedSystemApp = isUpdatedSystemApp,
+                        versionCode = versionCode,
+                        lastUpdateTime = lastUpdateTime,
+                        componentKey = key,
+                        normalizedLabel = label.lowercase(Locale.ROOT),
+                        normalizedPackage = packageName.lowercase(Locale.ROOT)
                     )
                 )
             }
@@ -352,9 +435,11 @@ class AppRepository(
         activityInfoMap = newActivityMap
         _apps.value = sorted
         _isLoading.value = false
+        iconCache.pruneStaleDiskEntries(sorted)
     }
 
     fun release() {
+        prewarmAllJob?.cancel()
         reloadJob?.cancel()
         runCatching { appContext.unregisterReceiver(packageReceiver) }
         runCatching { launcherApps.unregisterCallback(launcherAppsCallback) }

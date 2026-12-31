@@ -11,10 +11,11 @@ class PixelCloneLauncherApp : Application() {
         appContainer = AppContainer(this)
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND) {
-            appContainer.iconCache.clear()
+        appContainer.iconCache.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
             com.example.pixelclonelauncher.ui.theme.ThemedIconRenderer.clear()
         }
     }

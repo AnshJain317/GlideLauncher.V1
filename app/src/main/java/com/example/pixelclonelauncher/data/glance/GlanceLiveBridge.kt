@@ -11,6 +11,8 @@ import android.graphics.drawable.Drawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
+import androidx.compose.ui.graphics.asAndroidBitmap
+import com.example.pixelclonelauncher.data.apps.AppIconCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +73,17 @@ object GlanceLiveBridge {
 
     private data class CachedAppInfo(val label: String, val icon: Bitmap?)
     private val appInfoCache = HashMap<String, CachedAppInfo>()
+    private var sharedIconCacheRef: WeakReference<AppIconCache>? = null
+
+    fun attachSharedIconCache(cache: AppIconCache) {
+        sharedIconCacheRef = WeakReference(cache)
+    }
+
+    fun evictAppInfoCache(packageName: String) {
+        synchronized(appInfoCache) {
+            appInfoCache.remove(packageName)
+        }
+    }
 
     fun resolveAppInfo(context: Context, packageName: String): Pair<String, Bitmap?> {
         if (packageName.isBlank()) return "" to null
@@ -78,14 +91,16 @@ object GlanceLiveBridge {
             appInfoCache[packageName]?.let { return it.label to it.icon }
         }
         val pm = context.applicationContext.packageManager
+        val sharedBitmap = sharedIconCacheRef?.get()?.getCachedForPackage(packageName)?.icon?.let {
+            runCatching { it.asAndroidBitmap() }.getOrNull()
+        }
         val resolved = runCatching {
             val appInfo = pm.getApplicationInfo(packageName, 0)
             val label = pm.getApplicationLabel(appInfo).toString()
-            val iconDrawable = pm.getApplicationIcon(packageName)
-            val iconBitmap = drawableToSmallBitmap(iconDrawable, 48)
+            val iconBitmap = sharedBitmap ?: drawableToSmallBitmap(pm.getApplicationIcon(packageName), 48)
             CachedAppInfo(label = label, icon = iconBitmap)
         }.getOrElse {
-            CachedAppInfo(label = "", icon = null)
+            CachedAppInfo(label = "", icon = sharedBitmap)
         }
         synchronized(appInfoCache) {
             appInfoCache[packageName] = resolved

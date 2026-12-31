@@ -150,7 +150,13 @@ fun AppContextPopup(
     val isHomeOrDock = contextState.source == DragSource.WORKSPACE || contextState.source == DragSource.DOCK
     val isDrawer = contextState.source == DragSource.DRAWER
     val packageName = contextState.packageName
-    val showUninstall = !isFolder && isDrawer && contextState.app?.isSystemApp == false
+    // Allow Uninstall from App Drawer, Home Screen, and Dock for removable apps (including
+    // updated system apps whose updates can be uninstalled). Hide for non-removable system apps
+    // and self-package to avoid broken taps.
+    val showUninstall = !isFolder &&
+        !packageName.isNullOrBlank() &&
+        packageName != androidContext.packageName &&
+        (contextState.app?.canUninstall ?: true)
     val showCustomize = isFolder || (isHomeOrDock && contextState.item != null)
     val showRemove = isFolder || (isHomeOrDock && contextState.item != null)
     val showAddToHome = !isFolder && isDrawer
@@ -415,7 +421,12 @@ fun AppContextPopup(
                             PillIconAction(
                                 iconRes = R.drawable.ic_delete,
                                 contentDescription = "Uninstall",
-                                onClick = { dismissSmoothly(onUninstallClick) }
+                                // Trigger uninstall intent immediately BEFORE dismissal/teardown
+                                // so composition disposal can never cancel the system dialog.
+                                onClick = {
+                                    onUninstallClick()
+                                    dismissSmoothly()
+                                }
                             )
                         )
                     }
@@ -584,7 +595,10 @@ fun AppContextPopup(
                         onWidgetsClick = { dismissSmoothly { onWidgetsClick(widgets) } },
                         onAddToHomeClick = { dismissSmoothly(onAddToHomeClick) },
                         onRemoveClick = { dismissSmoothly(onRemoveClick) },
-                        onUninstallClick = { dismissSmoothly(onUninstallClick) },
+                        onUninstallClick = {
+                            onUninstallClick()
+                            dismissSmoothly()
+                        },
                         onCustomizeClick = { dismissSmoothly(onCustomizeClick) },
                         onCoverModeToggle = { dismissSmoothly(onCoverModeToggle) },
                         modifier = tier3Modifier

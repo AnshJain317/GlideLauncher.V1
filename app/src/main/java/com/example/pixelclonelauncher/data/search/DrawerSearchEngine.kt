@@ -77,7 +77,7 @@ object DrawerSearchEngine {
                         app = app,
                         score = score,
                         usageBoost = usageBoost,
-                        lowerLabel = app.label.lowercase(Locale.ROOT)
+                        lowerLabel = app.normalizedLabel
                     )
                 )
             }
@@ -111,8 +111,7 @@ object DrawerSearchEngine {
         val labelScore = scoreLabel(app.label, query, queryCompact)
         if (labelScore > 0) return labelScore
 
-        val lowerPkg = app.packageName.lowercase(Locale.ROOT)
-        if (lowerPkg.contains(queryCompact)) {
+        if (app.normalizedPackage.contains(queryCompact)) {
             return TIER_PACKAGE
         }
         return 0

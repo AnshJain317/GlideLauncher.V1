@@ -92,8 +92,8 @@ fun AppIconTile(
     badgeStyleOverride: NotificationBadgeStyle? = null
 ) {
     var iconSet by remember(app.componentKey) { mutableStateOf(getCachedIcon(app)) }
-    LaunchedEffect(app.componentKey) {
-        if (iconSet == null) {
+    if (iconSet == null) {
+        LaunchedEffect(app.componentKey) {
             iconSet = loadIcon(app)
         }
     }
@@ -117,9 +117,10 @@ fun AppIconTile(
     )
 
     // Subtle tactile dip (1.0f -> 0.92f -> 1.0f) when triggered by root long-press handler.
-    val longPressPulse = remember { Animatable(1f) }
-    LaunchedEffect(isExternalLongPressed) {
-        if (isExternalLongPressed) {
+    // Only allocates an Animatable & coroutine when long-press is actually active.
+    val longPressPulse = if (isExternalLongPressed) remember { Animatable(1f) } else null
+    if (isExternalLongPressed && longPressPulse != null) {
+        LaunchedEffect(isExternalLongPressed) {
             longPressPulse.animateTo(
                 targetValue = 0.92f,
                 animationSpec = spring(stiffness = 650f, dampingRatio = 0.72f)
@@ -128,24 +129,17 @@ fun AppIconTile(
                 targetValue = 1f,
                 animationSpec = spring(stiffness = 650f, dampingRatio = 0.62f)
             )
-        } else if (longPressPulse.value != 1f) {
-            longPressPulse.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(stiffness = 650f, dampingRatio = 0.72f)
-            )
         }
     }
 
-    // Subtle pop-in (0.6f -> 1.0f) when freshly added from App Drawer / Shortcut Pinning.
-    val popInScale = remember(popInTrigger) { Animatable(if (popInTrigger) 0.6f else 1f) }
-    val popInAlpha = remember(popInTrigger) { Animatable(if (popInTrigger) 0f else 1f) }
-    LaunchedEffect(popInTrigger) {
-        if (popInTrigger) {
+    // Subtle pop-in (0.6f -> 1.0f) ONLY when freshly added from App Drawer / Shortcut Pinning.
+    val popInScale = if (popInTrigger) remember(popInTrigger) { Animatable(0.6f) } else null
+    val popInAlpha = if (popInTrigger) remember(popInTrigger) { Animatable(0f) } else null
+    if (popInTrigger && popInScale != null && popInAlpha != null) {
+        LaunchedEffect(popInTrigger) {
             popInAlpha.animateTo(1f, animationSpec = tween(durationMillis = motion.durationMs(180)))
         }
-    }
-    LaunchedEffect(popInTrigger) {
-        if (popInTrigger) {
+        LaunchedEffect(popInTrigger) {
             popInScale.animateTo(
                 targetValue = 1f,
                 animationSpec = motion.popInSpring()
@@ -154,6 +148,7 @@ fun AppIconTile(
     }
 
     val view = LocalView.current
+    val locationBuffer = remember { IntArray(2) }
     var windowBounds by remember { mutableStateOf<Rect?>(null) }
 
     val clickModifier = when {
@@ -182,22 +177,23 @@ fun AppIconTile(
     }
 
     val displayLabel = labelOverride?.takeIf { it.isNotBlank() } ?: app.label
-    val targetLabelColor = labelColorOverride
+    val resolvedLabelColor = labelColorOverride
         ?: if (overWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
-    val animatedLabelColor by animateColorAsState(
-        targetValue = targetLabelColor,
-        animationSpec = tween(durationMillis = 200),
-        label = "appIconLabelColor"
-    )
+
+    val rootPopInModifier = if (popInScale != null && popInAlpha != null) {
+        Modifier.graphicsLayer {
+            scaleX = popInScale.value
+            scaleY = popInScale.value
+            alpha = popInAlpha.value
+            clip = false
+        }
+    } else {
+        Modifier
+    }
 
     Column(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = popInScale.value
-                scaleY = popInScale.value
-                alpha = popInAlpha.value
-                clip = false
-            }
+            .then(rootPopInModifier)
             .then(clickModifier)
             .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -207,20 +203,19 @@ fun AppIconTile(
             modifier = Modifier
                 .size(iconSize)
                 .graphicsLayer {
-                    val combinedScale = pressScale * longPressPulse.value
+                    val combinedScale = pressScale * (longPressPulse?.value ?: 1f)
                     scaleX = combinedScale
                     scaleY = combinedScale
                     clip = false
                 }
                 .onGloballyPositioned { coords ->
                     val bounds = coords.boundsInWindow()
-                    val location = IntArray(2)
-                    view.getLocationOnScreen(location)
+                    view.getLocationOnScreen(locationBuffer)
                     windowBounds = Rect(
-                        (bounds.left + location[0]).roundToInt(),
-                        (bounds.top + location[1]).roundToInt(),
-                        (bounds.right + location[0]).roundToInt(),
-                        (bounds.bottom + location[1]).roundToInt()
+                        (bounds.left + locationBuffer[0]).roundToInt(),
+                        (bounds.top + locationBuffer[1]).roundToInt(),
+                        (bounds.right + locationBuffer[0]).roundToInt(),
+                        (bounds.bottom + locationBuffer[1]).roundToInt()
                     )
                 },
             contentAlignment = Alignment.Center
@@ -260,33 +255,40 @@ fun AppIconTile(
 
         if (showLabel) {
             Spacer(modifier = Modifier.height(5.dp))
-            val baseStyle = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.sp,
-                lineHeight = 14.sp
-            )
-            val scaledStyle = if (labelFontScale != 1.0f) {
-                baseStyle.copy(
-                    fontSize = baseStyle.fontSize * labelFontScale,
-                    lineHeight = baseStyle.lineHeight * labelFontScale
+            val baseLabelStyle = MaterialTheme.typography.labelMedium
+            val labelStyle = remember(
+                baseLabelStyle,
+                labelFontScale,
+                useLabelShadow
+            ) {
+                val baseStyle = baseLabelStyle.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp
                 )
-            } else {
-                baseStyle
-            }
-            val labelStyle = if (useLabelShadow) {
-                scaledStyle.copy(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        offset = Offset(0f, 1.5f),
-                        blurRadius = 4f
+                val scaledStyle = if (labelFontScale != 1.0f) {
+                    baseStyle.copy(
+                        fontSize = baseStyle.fontSize * labelFontScale,
+                        lineHeight = baseStyle.lineHeight * labelFontScale
                     )
-                )
-            } else {
-                scaledStyle
+                } else {
+                    baseStyle
+                }
+                if (useLabelShadow) {
+                    scaledStyle.copy(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 4f
+                        )
+                    )
+                } else {
+                    scaledStyle
+                }
             }
             Text(
                 text = displayLabel,
                 style = labelStyle,
-                color = animatedLabelColor,
+                color = resolvedLabelColor,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

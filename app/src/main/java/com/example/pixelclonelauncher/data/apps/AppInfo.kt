@@ -4,11 +4,11 @@ import android.content.ComponentName
 import android.os.UserHandle
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
+import java.util.Locale
 
 /**
  * Immutable metadata for a launchable app activity discovered via [android.content.pm.LauncherApps].
- * Icons are loaded lazily off the main thread and cached inside [AppIconCache] rather than held
- * eagerly for every installed package.
+ * Search tokens, section letter, and uninstall capability are pre-computed off the main thread.
  */
 @Immutable
 data class AppInfo(
@@ -18,9 +18,15 @@ data class AppInfo(
     val userHandle: UserHandle,
     val isWorkProfile: Boolean = false,
     val isSystemApp: Boolean = false,
+    val isUpdatedSystemApp: Boolean = false,
+    val versionCode: Long = 0L,
+    val lastUpdateTime: Long = 0L,
     val componentKey: String = buildComponentKey(userHandle, packageName, activityName),
     val statsKey: String = buildStatsKey(packageName, activityName),
-    val sectionLetter: String = computeSectionLetter(label)
+    val sectionLetter: String = computeSectionLetter(label),
+    val normalizedLabel: String = label.lowercase(Locale.ROOT),
+    val normalizedPackage: String = packageName.lowercase(Locale.ROOT),
+    val canUninstall: Boolean = !isSystemApp || isUpdatedSystemApp
 ) {
     val componentName: ComponentName
         get() = ComponentName(packageName, activityName)

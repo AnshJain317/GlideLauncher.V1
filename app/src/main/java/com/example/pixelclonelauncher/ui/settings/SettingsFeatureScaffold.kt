@@ -63,6 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.local.AnimationSpeed
 import com.example.pixelclonelauncher.data.local.CustomFontEntry
@@ -241,11 +244,13 @@ fun AtAGlancePreviewWireframe(
     caption: String? = "Live cards appear automatically and return to Greeting & Weather when finished"
 ) {
     val motion = LocalLauncherMotion.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     var cardIndex by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(motion.speed) {
-        if (motion.isOff) {
-            cardIndex = 0
+    LaunchedEffect(motion.speed, isStarted) {
+        if (motion.isOff || !isStarted) {
+            if (motion.isOff) cardIndex = 0
             return@LaunchedEffect
         }
         while (true) {
@@ -465,8 +470,11 @@ fun AnimationSpeedPreviewWireframe(
 
     val selectedProgress = remember(selectedSpeed) { Animatable(0f) }
     val referenceProgress = remember(referenceSpeed) { Animatable(0f) }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
 
-    LaunchedEffect(selectedSpeed) {
+    LaunchedEffect(selectedSpeed, isStarted) {
+        if (!isStarted) return@LaunchedEffect
         val selectedMotion = LauncherMotionConfig(selectedSpeed)
         val refMotion = LauncherMotionConfig(referenceSpeed)
         while (true) {
@@ -925,7 +933,9 @@ fun GesturesPreviewWireframe(
     modifier: Modifier = Modifier
 ) {
     val motion = LocalLauncherMotion.current
-    val pulse = if (!motion.isOff) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val pulse = if (!motion.isOff && isStarted) {
         val transition = rememberInfiniteTransition(label = "gestureHint")
         val value by transition.animateFloat(
             initialValue = 0f,

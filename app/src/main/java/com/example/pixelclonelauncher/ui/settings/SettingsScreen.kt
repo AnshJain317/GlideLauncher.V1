@@ -90,6 +90,9 @@ import com.example.pixelclonelauncher.data.local.LauncherSettings
 import com.example.pixelclonelauncher.data.local.SearchBarProvider
 import com.example.pixelclonelauncher.data.local.SearchPillShortcut
 import com.example.pixelclonelauncher.data.local.SwipeDownGesture
+import com.example.pixelclonelauncher.util.DisplayRefreshProfile
+import com.example.pixelclonelauncher.util.ScreenOffMethod
+import com.example.pixelclonelauncher.util.VisualEffectsMode
 import kotlin.math.roundToInt
 
 /**
@@ -122,6 +125,10 @@ import kotlin.math.roundToInt
         onImportCustomFont: (Uri, (Result<CustomFontEntry>) -> Unit) -> Unit = { _, _ -> },
         onDeleteCustomFont: (CustomFontEntry) -> Unit = {},
         onSetAnimationSpeed: (AnimationSpeed) -> Unit = {},
+        onSetVisualEffectsMode: (VisualEffectsMode) -> Unit = {},
+        displayRefreshProfile: DisplayRefreshProfile = DisplayRefreshProfile(),
+        performanceTierLabel: String = "Auto",
+        onSetScreenOffMethod: (ScreenOffMethod) -> Unit = {},
         onSetShowDock: (Boolean) -> Unit,
         onSetDockIconCount: (Int) -> Unit,
         onSetShowDockBackground: (Boolean) -> Unit,
@@ -404,7 +411,11 @@ import kotlin.math.roundToInt
                     if (stateKey == "MOTION") {
                         AnimationSpeedSettingsSubScreen(
                             selectedSpeed = settings.animationSpeed,
-                            onSelectSpeed = onSetAnimationSpeed
+                            onSelectSpeed = onSetAnimationSpeed,
+                            selectedVisualEffects = settings.visualEffectsMode,
+                            onSelectVisualEffects = onSetVisualEffectsMode,
+                            displayRefreshProfile = displayRefreshProfile,
+                            performanceTierLabel = performanceTierLabel
                         )
                     } else if (stateKey == null) {
                         if (searchQuery.isNotBlank()) {
@@ -436,6 +447,7 @@ import kotlin.math.roundToInt
                             previewApps = previewApps,
                             getCachedIcon = getCachedIcon,
                             loadIcon = loadIcon,
+                            onSetScreenOffMethod = onSetScreenOffMethod,
                             bottomPadding = bottomInsetDp
                         )
                     }
@@ -539,7 +551,11 @@ import kotlin.math.roundToInt
 @Composable
 private fun AnimationSpeedSettingsSubScreen(
     selectedSpeed: AnimationSpeed,
-    onSelectSpeed: (AnimationSpeed) -> Unit
+    onSelectSpeed: (AnimationSpeed) -> Unit,
+    selectedVisualEffects: VisualEffectsMode,
+    onSelectVisualEffects: (VisualEffectsMode) -> Unit,
+    displayRefreshProfile: DisplayRefreshProfile,
+    performanceTierLabel: String
 ) {
     LazyColumn(
         contentPadding = PaddingValues(
@@ -558,6 +574,30 @@ private fun AnimationSpeedSettingsSubScreen(
                 selectedSpeed = selectedSpeed,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
+        }
+        item(key = "motion_refresh_status") {
+            val statusText = when {
+                selectedSpeed == AnimationSpeed.OFF ->
+                    "Display detected: ${displayRefreshProfile.displayHzLabel} • Motion disabled"
+                displayRefreshProfile.isPowerSaveMode ->
+                    "Display detected: ${displayRefreshProfile.displayHzLabel} • Battery Saver active"
+                else ->
+                    "Display detected: ${displayRefreshProfile.displayHzLabel} • Adaptive motion active"
+            }
+            SettingsCardGroup(modifier = Modifier.padding(bottom = 4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
         item(key = "motion_header") {
             SettingsSectionHeader("Motion Preset")
@@ -600,9 +640,50 @@ private fun AnimationSpeedSettingsSubScreen(
                 }
             }
         }
+        item(key = "visual_effects_header") {
+            SettingsSectionHeader("Visual Effects / Performance")
+        }
+        item(key = "visual_effects_options") {
+            SettingsCardGroup {
+                VisualEffectsMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) {
+                        SettingRowDivider()
+                    }
+                    val isSelected = mode == selectedVisualEffects
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.RadioButton) { onSelectVisualEffects(mode) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.displayName,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = mode.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null
+                        )
+                    }
+                }
+            }
+        }
         item(key = "motion_info_footer") {
             FeatureInfoFooter(
-                text = "Hardware-accelerated spring physics keep drawer swipes, folder popups, and icon presses fluid at 120Hz while finishing quickly so your screen never feels sluggish or wastes battery. Choose Off for instant snaps."
+                text = "Current profile: $performanceTierLabel. Hardware-accelerated spring physics adapt dynamically to 60Hz, 90Hz, and 120Hz+ displays. Lite mode replaces full-screen blur with a crisp single-pass scrim to keep scrolling silky smooth on mid-range GPUs."
             )
         }
     }
@@ -766,6 +847,7 @@ private fun SettingsCategoryDetail(
     previewApps: List<AppInfo>,
     getCachedIcon: (AppInfo) -> AppIconSet?,
     loadIcon: suspend (AppInfo) -> AppIconSet?,
+    onSetScreenOffMethod: (ScreenOffMethod) -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp
 ) {
     val context = LocalContext.current
@@ -1047,7 +1129,8 @@ private fun SettingsCategoryDetail(
                 gesturesSettingsItems(
                     settings = settings,
                     onOpenSwipeDownPicker = actions.onOpenSwipeDownPicker,
-                    onOpenDoubleTapPicker = actions.onOpenDoubleTapPicker
+                    onOpenDoubleTapPicker = actions.onOpenDoubleTapPicker,
+                    onSetScreenOffMethod = onSetScreenOffMethod
                 )
             }
 

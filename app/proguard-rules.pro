@@ -16,9 +16,15 @@
     public static ** valueOf(java.lang.String);
 }
 
-# Keep Launcher system services declared in AndroidManifest.xml
+# Keep Launcher system services & receivers declared in AndroidManifest.xml
 -keep public class com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService { *; }
--keep public class com.example.pixelclonelauncher.service.LauncherAccessibilityService { *; }
+-keep public class com.example.pixelclonelauncher.service.LauncherDeviceAdminReceiver { *; }
+-keep public class com.example.pixelclonelauncher.ui.ScreenOffActivity { *; }
+
+# Keep v1.0.3 core engine classes (icon cache, refresh rate, performance tier, uninstall, screen-off)
+-keep class com.example.pixelclonelauncher.data.apps.AppIconCache { *; }
+-keep class com.example.pixelclonelauncher.data.apps.IconCacheKey { *; }
+-keep class com.example.pixelclonelauncher.util.** { *; }
 
 # Keep Glance state models, bridge, media dispatcher, and MediaController.Callback subclasses
 -keep class com.example.pixelclonelauncher.data.glance.** { *; }

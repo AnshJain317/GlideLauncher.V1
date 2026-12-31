@@ -29,6 +29,8 @@
 
     <!-- Services -->
     <string name="notification_listener_label">Glide Launcher At a Glance</string>
-    <string name="accessibility_service_label">Glide Launcher Gestures</string>
-    <string name="accessibility_service_description">Allows double-tap to lock the screen and swipe down to expand notifications from your Home screen. Cannot read screen content.</string>
+    <string name="device_admin_label">Glide Launcher Instant Lock</string>
+    <string name="device_admin_description">Optional permission allowing double-tap on Home to lock the screen immediately. Disable before uninstalling.</string>
+    <string name="system_app_cannot_uninstall">System apps cannot be uninstalled</string>
+    <string name="uninstall_unavailable">Unable to open uninstall screen</string>
 </resources>

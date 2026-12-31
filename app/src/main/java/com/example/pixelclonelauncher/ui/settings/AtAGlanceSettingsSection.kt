@@ -65,6 +65,7 @@ import com.example.pixelclonelauncher.R
 import com.example.pixelclonelauncher.data.glance.GlanceLiveBridge
 import com.example.pixelclonelauncher.data.glance.HydrationManager
 import com.example.pixelclonelauncher.data.glance.LauncherNotificationListenerService
+import com.example.pixelclonelauncher.data.glance.MediaControlDispatcher
 import com.example.pixelclonelauncher.data.local.AtAGlanceTextTone
 import com.example.pixelclonelauncher.data.local.LauncherSettings
 import kotlin.math.roundToInt
@@ -142,6 +143,11 @@ fun LazyListScope.atAGlanceSettingsItems(
     item(key = "glance_demo") {
         SettingsSectionHeader("Testing & Preview")
         DemoPreviewCard()
+    }
+
+    item(key = "glance_media_diag") {
+        SettingsSectionHeader("Media Diagnostics")
+        LastMediaActionDiagnosticCard()
     }
 
     item(key = "glance_info_footer") {
@@ -1000,6 +1006,51 @@ private fun PermissionRow(
             modifier = Modifier.height(34.dp)
         ) {
             Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun LastMediaActionDiagnosticCard() {
+    val diag by MediaControlDispatcher.lastDiagnostic.collectAsStateWithLifecycle()
+
+    SettingsCardGroup {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Last Media Action",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (diag != null) {
+                    TextButton(
+                        onClick = { MediaControlDispatcher.clearDiagnostic() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("Clear", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            val current = diag
+            if (current == null) {
+                Text(
+                    text = "No media button tapped yet. Tap Play/Pause or Next on the At a Glance music card to inspect target package, session count, and escalation tier.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "Target: ${current.targetPackage}\n" +
+                        "Action: ${current.action} • Sessions: ${current.activeSessionCount}\n" +
+                        "Tier: ${current.tierSucceeded} (${current.status})" +
+                        (current.exceptionSummary?.let { "\nError: $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

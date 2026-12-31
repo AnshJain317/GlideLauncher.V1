@@ -46,11 +46,31 @@ class LauncherNotificationListenerService : NotificationListenerService() {
 
     private val mediaCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            publishMusicFromController(trackedController)
+            val ctrl = trackedController
+            val title = ctrl?.metadata?.let {
+                it.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    ?: it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            }
+            MediaControlDispatcher.onSessionStateObserved(
+                packageName = ctrl?.packageName,
+                newState = state?.state,
+                newTitle = title
+            )
+            publishMusicFromController(ctrl)
         }
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            publishMusicFromController(trackedController)
+            val ctrl = trackedController
+            val title = metadata?.let {
+                it.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    ?: it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            }
+            MediaControlDispatcher.onSessionStateObserved(
+                packageName = ctrl?.packageName,
+                newState = ctrl?.playbackState?.state,
+                newTitle = title
+            )
+            publishMusicFromController(ctrl)
         }
 
         override fun onSessionDestroyed() {

@@ -247,6 +247,8 @@ fun AppGrid(
     val longPressCtx = dragController.longPressContext
     val view = LocalView.current
     val motion = LocalLauncherMotion.current
+    val topMatchLocationBuffer = remember { IntArray(2) }
+    val haloShape = remember { RoundedCornerShape(20.dp) }
 
     DisposableEffect(dragController) {
         onDispose {
@@ -299,9 +301,6 @@ fun AppGrid(
                     verticalArrangement = Arrangement.spacedBy(if (hideAppLabels) 14.dp else 10.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .animateContentSize(
-                            animationSpec = tween(durationMillis = motion.durationMs(180))
-                        )
                         .onGloballyPositioned { coords ->
                             if (coords.isAttached) {
                                 dragController.drawerGridBoundsRoot = coords.boundsInRoot()
@@ -501,7 +500,6 @@ fun AppGrid(
                         val isLongPressed = longPressCtx?.source == DragSource.DRAWER &&
                             longPressCtx.item == null &&
                             longPressCtx.app?.componentKey == app.componentKey
-                        val haloShape = RoundedCornerShape(20.dp)
 
                         Box(
                             modifier = Modifier
@@ -517,14 +515,13 @@ fun AppGrid(
                                             )
                                             .onGloballyPositioned { coords ->
                                                 val bounds = coords.boundsInWindow()
-                                                val loc = IntArray(2)
-                                                view.getLocationOnScreen(loc)
+                                                view.getLocationOnScreen(topMatchLocationBuffer)
                                                 onTopMatchBoundsChanged(
                                                     Rect(
-                                                        (bounds.left + loc[0]).roundToInt(),
-                                                        (bounds.top + loc[1]).roundToInt(),
-                                                        (bounds.right + loc[0]).roundToInt(),
-                                                        (bounds.bottom + loc[1]).roundToInt()
+                                                        (bounds.left + topMatchLocationBuffer[0]).roundToInt(),
+                                                        (bounds.top + topMatchLocationBuffer[1]).roundToInt(),
+                                                        (bounds.right + topMatchLocationBuffer[0]).roundToInt(),
+                                                        (bounds.bottom + topMatchLocationBuffer[1]).roundToInt()
                                                     )
                                                 )
                                             }
@@ -746,8 +743,11 @@ private fun DrawerScrollThumb(
                 return@derivedStateOf null
             }
 
-            val avgItemHeight = visibleItems.map { it.size.height }.average().toFloat()
-                .coerceAtLeast(1f)
+            var totalHeight = 0L
+            for (i in visibleItems.indices) {
+                totalHeight += visibleItems[i].size.height
+            }
+            val avgItemHeight = (totalHeight.toFloat() / visibleItems.size).coerceAtLeast(1f)
             val estimatedRows = ((totalItems + columnCount - 1) / columnCount).coerceAtLeast(1)
             val estimatedContentHeight = estimatedRows * avgItemHeight
             if (estimatedContentHeight <= viewportHeight * 1.05f) {

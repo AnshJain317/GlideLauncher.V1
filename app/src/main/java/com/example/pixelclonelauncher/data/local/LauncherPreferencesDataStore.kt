@@ -13,6 +13,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.pixelclonelauncher.util.ScreenOffMethod
+import com.example.pixelclonelauncher.util.VisualEffectsMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -61,6 +63,7 @@ class LauncherPreferencesDataStore(context: Context) {
             launcherFont = prefs[KEY_LAUNCHER_FONT] ?: LauncherFontOption.SYSTEM_DEFAULT.storageValue,
             customFonts = decodeCustomFonts(prefs[KEY_CUSTOM_FONTS_JSON]),
             animationSpeed = AnimationSpeed.fromStorageValue(prefs[KEY_ANIMATION_SPEED]),
+            visualEffectsMode = VisualEffectsMode.fromStorageValue(prefs[KEY_VISUAL_EFFECTS_MODE]),
             dockIconCount = (prefs[KEY_DOCK_ICON_COUNT] ?: 5).coerceIn(4, 6),
             showDock = prefs[KEY_SHOW_DOCK] ?: true,
             showDockBackground = prefs[KEY_SHOW_DOCK_BACKGROUND] ?: false,
@@ -93,6 +96,7 @@ class LauncherPreferencesDataStore(context: Context) {
             statusBarIconTint = prefs[KEY_STATUS_BAR_ICON_TINT] ?: "Auto",
             swipeDownGesture = SwipeDownGesture.fromStorageValue(prefs[KEY_SWIPE_DOWN_GESTURE]),
             doubleTapGesture = DoubleTapGesture.fromStorageValue(prefs[KEY_DOUBLE_TAP_GESTURE]),
+            screenOffMethod = ScreenOffMethod.fromStorageValue(prefs[KEY_SCREEN_OFF_METHOD]),
             glanceWeatherEnabled = prefs[KEY_GLANCE_WEATHER_ENABLED] ?: true,
             glanceTempUnitFahrenheit = prefs[KEY_GLANCE_TEMP_UNIT_F] ?: false,
             atAGlanceTextTone = AtAGlanceTextTone.fromStorageValue(prefs[KEY_AT_A_GLANCE_TEXT_TONE]),
@@ -217,6 +221,10 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setAnimationSpeed(speed: AnimationSpeed) {
         dataStore.edit { it[KEY_ANIMATION_SPEED] = speed.storageValue }
+    }
+
+    suspend fun setVisualEffectsMode(mode: VisualEffectsMode) {
+        dataStore.edit { it[KEY_VISUAL_EFFECTS_MODE] = mode.storageValue }
     }
 
     suspend fun setDockIconCount(count: Int) {
@@ -345,6 +353,10 @@ class LauncherPreferencesDataStore(context: Context) {
 
     suspend fun setDoubleTapGesture(gesture: DoubleTapGesture) {
         dataStore.edit { it[KEY_DOUBLE_TAP_GESTURE] = gesture.storageValue }
+    }
+
+    suspend fun setScreenOffMethod(method: ScreenOffMethod) {
+        dataStore.edit { it[KEY_SCREEN_OFF_METHOD] = method.storageValue }
     }
 
     // At a Glance & Weather
@@ -610,6 +622,7 @@ class LauncherPreferencesDataStore(context: Context) {
             prefs[KEY_STAY_IN_DRAWER_AFTER_LAUNCH] = settings.stayInDrawerAfterAppLaunch
             prefs[KEY_LAUNCHER_FONT] = LauncherFontOption.sanitizeForBackup(settings.launcherFont)
             prefs[KEY_ANIMATION_SPEED] = settings.animationSpeed.storageValue
+            prefs[KEY_VISUAL_EFFECTS_MODE] = settings.visualEffectsMode.storageValue
             prefs[KEY_SHOW_DOCK] = settings.showDock
             prefs[KEY_DOCK_ICON_COUNT] = settings.dockIconCount.coerceIn(4, 6)
             prefs[KEY_SHOW_DOCK_BACKGROUND] = settings.showDockBackground
@@ -641,6 +654,7 @@ class LauncherPreferencesDataStore(context: Context) {
             prefs[KEY_WIDGET_PADDING_DP] = settings.widgetPaddingDp.coerceIn(0, 12)
             prefs[KEY_SWIPE_DOWN_GESTURE] = settings.swipeDownGesture.storageValue
             prefs[KEY_DOUBLE_TAP_GESTURE] = settings.doubleTapGesture.storageValue
+            prefs[KEY_SCREEN_OFF_METHOD] = settings.screenOffMethod.storageValue
             prefs[KEY_GLANCE_WEATHER_ENABLED] = settings.glanceWeatherEnabled
             prefs[KEY_GLANCE_TEMP_UNIT_F] = settings.glanceTempUnitFahrenheit
             prefs[KEY_AT_A_GLANCE_TEXT_TONE] = settings.atAGlanceTextTone.storageValue
@@ -751,6 +765,7 @@ class LauncherPreferencesDataStore(context: Context) {
         private val KEY_LAUNCHER_FONT = stringPreferencesKey("launcher_font")
         private val KEY_CUSTOM_FONTS_JSON = stringPreferencesKey("custom_fonts_json")
         private val KEY_ANIMATION_SPEED = stringPreferencesKey("animation_speed")
+        private val KEY_VISUAL_EFFECTS_MODE = stringPreferencesKey("visual_effects_mode")
         private val KEY_DOCK_ICON_COUNT = intPreferencesKey("dock_icon_count")
         private val KEY_SHOW_DOCK = booleanPreferencesKey("show_dock")
         private val KEY_SHOW_DOCK_BACKGROUND = booleanPreferencesKey("show_dock_background")
@@ -787,6 +802,7 @@ class LauncherPreferencesDataStore(context: Context) {
         // Gestures
         private val KEY_SWIPE_DOWN_GESTURE = stringPreferencesKey("swipe_down_gesture")
         private val KEY_DOUBLE_TAP_GESTURE = stringPreferencesKey("double_tap_gesture")
+        private val KEY_SCREEN_OFF_METHOD = stringPreferencesKey("screen_off_method")
 
         // Glance & Weather
         private val KEY_GLANCE_WEATHER_ENABLED = booleanPreferencesKey("glance_weather_enabled")
