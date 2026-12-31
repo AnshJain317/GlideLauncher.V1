@@ -44,7 +44,7 @@ enum class SettingsCategory(
     ),
     GESTURES(
         title = "Gestures",
-        subtitle = "Swipe down, double-tap lock & accessibility setup",
+        subtitle = "Swipe down, double-tap lock & banking-safe screen off",
         iconRes = R.drawable.ic_gesture
     ),
     WIDGETS(
